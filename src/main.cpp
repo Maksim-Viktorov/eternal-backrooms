@@ -42,8 +42,8 @@
 //                                        save the last one as a PNG file, and quit
 
 static GLFWwindow *window;
-static int windowWidth = 1024;
-static int windowHeight = 768;
+static int windowWidth = 1280;
+static int windowHeight = 720;
 
 static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode);
 
@@ -455,7 +455,8 @@ int main(int argc, char **argv)
 		return -1;
 	}
 
-	// Shadow map size: the size of the window's frame buffer, as in part A
+	// Shadow map size: the size of the window's frame buffer when it opens, as in part A.
+	// It stays the same when the window is resized.
 	glfwGetFramebufferSize(window, &shadowMapWidth, &shadowMapHeight);
 
 	// Background: night sky
@@ -547,9 +548,6 @@ int main(int argc, char **argv)
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	}
 
-	// Camera projection: it does not change, so compute it once
-	glm::mat4 projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
-
 	int framesDrawn = 0;
 	int exitCode = 0;
 	float fTime = 0.0f;			// Time for measuring fps
@@ -557,6 +555,16 @@ int main(int argc, char **argv)
 	double lastTime = glfwGetTime();
 	do
 	{
+		// The window can be resized, so the size of its frame buffer is read every frame.
+		// While the window is minimised that size can be 0: then wait for an event instead of drawing.
+		int width, height;
+		glfwGetFramebufferSize(window, &width, &height);
+		if (width == 0 || height == 0)
+		{
+			glfwWaitEvents();
+			continue;
+		}
+
 		double now = glfwGetTime();
 		float frameTime = (float)(now - lastTime);     // real time since the last frame
 		lastTime = now;
@@ -574,6 +582,7 @@ int main(int argc, char **argv)
 
 		// Pass 1: depth from the lamp into the shadow map, with the acne fix from part A
 		glBindFramebuffer(GL_FRAMEBUFFER, depthFBO);
+		glViewport(0, 0, shadowMapWidth, shadowMapHeight);
 		glClear(GL_DEPTH_BUFFER_BIT);
 		glUseProgram(depthProgramID);
 		glUniformMatrix4fv(depthMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
@@ -584,10 +593,12 @@ int main(int argc, char **argv)
 
 		// Pass 2: the scene from the camera, into the window (or the screenshot's FBO)
 		glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
+		glViewport(0, 0, width, height);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 		glm::vec3 eye = lookat + viewDistance * glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
 		glm::mat4 viewMatrix = glm::lookAt(eye, lookat, up);
+		glm::mat4 projectionMatrix = glm::perspective(glm::radians(FoV), (float)width / height, zNear, zFar);
 		glm::mat4 vp = projectionMatrix * viewMatrix;
 
 		glUseProgram(programID);
@@ -608,8 +619,6 @@ int main(int argc, char **argv)
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
 		{
-			int width, height;
-			glfwGetFramebufferSize(window, &width, &height);
 			if (!SaveScreenshot(screenshotFile, width, height)) exitCode = 1;
 			glfwSetWindowShouldClose(window, GL_TRUE);
 		}
