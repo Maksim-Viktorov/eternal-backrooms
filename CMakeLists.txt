@@ -25,23 +25,23 @@ include_directories(
 	external/glm-0.9.7.1/
 )
 
-# The two lab programs this project starts from, built as in their labs.
-# Each one has its own render/shader.h, so their include folders are kept apart.
-# Run them from build/: they load their files from ../lab3/ and ../lab4/.
-
-# Lab 3, part B: a town square at night, lit by one lamp, with shadows
-add_executable(lab3_myscene
-	lab3/lab3_myscene.cpp
-	lab3/render/shader.cpp
+# The project's program. It starts as the Lab 3 town square (src/main.cpp).
+add_executable(backrooms
+	src/main.cpp
+	src/render/shader.cpp
 )
-target_include_directories(lab3_myscene PRIVATE external/ lab3/)
-target_link_libraries(lab3_myscene
+target_include_directories(backrooms PRIVATE external/ src/)
+# The folder that holds shaders/ and assets/, built into the program so that it runs from any folder
+target_compile_definitions(backrooms PRIVATE PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(backrooms
 	${OPENGL_LIBRARY}
 	glfw
 	glad
 )
 
-# Lab 4: the robot animated from motion capture, with linear blend skinning
+# Lab 4: the robot animated from motion capture, with linear blend skinning.
+# Kept as submitted until its code moves into the project. Run it from build/: it loads its files from ../lab4/.
+# It has its own render/shader.h, so its include folder is kept apart.
 add_executable(lab4_character
 	lab4/lab4_character.cpp
 	lab4/render/shader.cpp

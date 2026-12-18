@@ -16,6 +16,10 @@
 #define _USE_MATH_DEFINES
 #include <math.h>
 
+// Eternal Backrooms
+//
+// The project starts from the Lab 3 scene below, to check that the lab code builds and runs here.
+//
 // Lab 3, part B: a small town square at night, lit by one lamp, with shadows.
 //
 // Most of the geometry is made in code: textured box buildings, a round tower (a cylinder)
@@ -420,8 +424,8 @@ int main(void)
 	glEnable(GL_CULL_FACE);
 
 	// Shaders: the scene shader (texture, lighting, shadow) and the depth shader from part A
-	GLuint programID = LoadShadersFromFile("../lab3/myscene.vert", "../lab3/myscene.frag");
-	GLuint depthProgramID = LoadShadersFromFile("../lab3/depth.vert", "../lab3/depth.frag");
+	GLuint programID = LoadShadersFromFile(PROJECT_DIR "/shaders/myscene.vert", PROJECT_DIR "/shaders/myscene.frag");
+	GLuint depthProgramID = LoadShadersFromFile(PROJECT_DIR "/shaders/depth.vert", PROJECT_DIR "/shaders/depth.frag");
 	if (programID == 0 || depthProgramID == 0)
 	{
 		std::cerr << "Failed to load shaders." << std::endl;
@@ -435,13 +439,13 @@ int main(void)
 	GLuint depthMatrixID = glGetUniformLocation(depthProgramID, "lightSpaceMatrix");
 
 	// Textures: four facades from Lab 2, two checkerboards made in code, and the texture of the Spot model
-	GLuint facade0 = LoadTextureTileBox("../lab3/facade0.jpg");
-	GLuint facade1 = LoadTextureTileBox("../lab3/facade1.jpg");
-	GLuint facade3 = LoadTextureTileBox("../lab3/facade3.jpg");
-	GLuint facade4 = LoadTextureTileBox("../lab3/facade4.jpg");
+	GLuint facade0 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade0.jpg");
+	GLuint facade1 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade1.jpg");
+	GLuint facade3 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade3.jpg");
+	GLuint facade4 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade4.jpg");
 	GLuint paving = CreateCheckerTexture(glm::vec3(0.60f, 0.58f, 0.55f), glm::vec3(0.45f, 0.44f, 0.42f), 2);
 	GLuint ballTexture = CreateCheckerTexture(glm::vec3(0.85f, 0.15f, 0.10f), glm::vec3(0.90f, 0.88f, 0.80f), 8);
-	GLuint cowTexture = LoadTextureTileBox("../lab3/spot_texture.png");
+	GLuint cowTexture = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/spot_texture.png");
 
 	// The scene
 	std::vector<Mesh> meshes;
@@ -452,7 +456,7 @@ int main(void)
 	meshes.push_back(MakeCylinder(glm::vec3(230, 0, 210), 60.0f, 260.0f, 48, 3.0f, facade4));
 	meshes.push_back(MakeBox(glm::vec3(0, 0, 0), glm::vec3(70, 40, 70), 0.0f, paving));      // plinth
 	meshes.push_back(MakeSphere(glm::vec3(0, 85, 0), 45.0f, 24, 48, ballTexture));            // ball on the plinth
-	meshes.push_back(LoadOBJ("../lab3/spot_triangulated.obj", glm::vec3(-110, 0, 150), 90.0f, -1.7f, cowTexture));   // Spot the cow, 90 high
+	meshes.push_back(LoadOBJ(PROJECT_DIR "/assets/lab3/spot_triangulated.obj", glm::vec3(-110, 0, 150), 90.0f, -1.7f, cowTexture));   // Spot the cow, 90 high
 	for (Mesh &m : meshes) m.initialize();
 
 	// Shadow map: a depth texture attached to a frame buffer object (FBO), as in part A
