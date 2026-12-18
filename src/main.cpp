@@ -5,10 +5,13 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb/stb_image_write.h>
 
 #include <render/shader.h>
 
 #include <vector>
+#include <cstdlib>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -32,6 +35,10 @@
 //   Space       stop / start the lamp moving around the square
 //   R           reset the camera and the lamp
 //   Esc         quit
+//
+// Developer option
+//   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
+//                                        save the last one as a PNG file, and quit
 
 static GLFWwindow *window;
 static int windowWidth = 1024;
@@ -378,8 +385,38 @@ static Mesh LoadOBJ(const char *path, glm::vec3 base, float height, float angle,
 	return m;
 }
 
-int main(void)
+// Save the picture in the frame buffer that is bound now as a PNG file.
+// OpenGL's first row is the bottom one and a PNG's is the top one, so stb_image_write flips the rows.
+static bool SaveScreenshot(const char *path, int width, int height) {
+	std::vector<uint8_t> pixels(width * height * 3);
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);    // rows packed tightly, not padded to a multiple of 4 bytes
+	glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+	stbi_flip_vertically_on_write(1);
+	if (!stbi_write_png(path, width, height, 3, pixels.data(), width * 3)) {
+		std::cerr << "Failed to save the screenshot " << path << std::endl;
+		return false;
+	}
+	std::cout << "Saved the screenshot " << path << std::endl;
+	return true;
+}
+
+int main(int argc, char **argv)
 {
+	// Developer option: --screenshot file.png [--frames n] (see the top of this file)
+	const char *screenshotFile = NULL;
+	int screenshotFrames = 1;
+	for (int i = 1; i < argc; ++i)
+	{
+		std::string arg = argv[i];
+		if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
+		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
+		else
+		{
+			std::cerr << "Usage: backrooms [--screenshot file.png [--frames n]]" << std::endl;
+			return 1;
+		}
+	}
+
 	// Initialise GLFW
 	if (!glfwInit())
 	{
@@ -391,6 +428,9 @@ int main(void)
 	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // For MacOS
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+
+	// A screenshot is drawn in a hidden window, so nothing appears on the screen
+	if (screenshotFile) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
 	window = glfwCreateWindow(windowWidth, windowHeight, "Lab 3", NULL, NULL);
@@ -481,16 +521,45 @@ int main(void)
 	}
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+	// Where pass 2 draws: normally the window (frame buffer 0).
+	// A screenshot draws into an FBO of the same size instead: OpenGL does not promise to keep
+	// the pixels of a window that is not on the screen, but an FBO's pixels can always be read back.
+	GLuint sceneFBO = 0, sceneColorBuffer = 0, sceneDepthBuffer = 0;
+	if (screenshotFile)
+	{
+		int width, height;
+		glfwGetFramebufferSize(window, &width, &height);
+		glGenRenderbuffers(1, &sceneColorBuffer);
+		glBindRenderbuffer(GL_RENDERBUFFER, sceneColorBuffer);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+		glGenRenderbuffers(1, &sceneDepthBuffer);
+		glBindRenderbuffer(GL_RENDERBUFFER, sceneDepthBuffer);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+		glGenFramebuffers(1, &sceneFBO);
+		glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, sceneColorBuffer);
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, sceneDepthBuffer);
+		if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+		{
+			std::cerr << "Screenshot FBO is not complete." << std::endl;
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	}
+
 	// Camera projection: it does not change, so compute it once
 	glm::mat4 projectionMatrix = glm::perspective(glm::radians(FoV), (float)windowWidth / windowHeight, zNear, zFar);
 
+	int framesDrawn = 0;
+	int exitCode = 0;
 	double lastTime = glfwGetTime();
 	do
 	{
-		// Move the lamp around the square: 0.5 radians per second
+		// Move the lamp around the square: 0.5 radians per second.
+		// A screenshot steps a fixed 1/60 s per frame instead, so the same command always gives the same picture.
 		double now = glfwGetTime();
-		if (lampMoving) lampAngle += 0.5f * (float)(now - lastTime);
+		float deltaTime = screenshotFile ? 1.0f / 60.0f : (float)(now - lastTime);
 		lastTime = now;
+		if (lampMoving) lampAngle += 0.5f * deltaTime;
 		glm::vec3 lightPosition(lampRadius * cos(lampAngle), lampHeight, lampRadius * sin(lampAngle));
 
 		// Light-space view and projection: a camera at the lamp, looking straight down
@@ -508,8 +577,8 @@ int main(void)
 		for (Mesh &m : meshes) m.render();
 		glDisable(GL_POLYGON_OFFSET_FILL);
 
-		// Pass 2: the scene from the camera, into the window
-		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		// Pass 2: the scene from the camera, into the window (or the screenshot's FBO)
+		glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 		glm::vec3 eye = lookat + viewDistance * glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
@@ -531,6 +600,15 @@ int main(void)
 
 		for (Mesh &m : meshes) m.render();
 
+		// Screenshot: after the last frame, save the picture and quit
+		if (screenshotFile && ++framesDrawn == screenshotFrames)
+		{
+			int width, height;
+			glfwGetFramebufferSize(window, &width, &height);
+			if (!SaveScreenshot(screenshotFile, width, height)) exitCode = 1;
+			glfwSetWindowShouldClose(window, GL_TRUE);
+		}
+
 		// Swap buffers
 		glfwSwapBuffers(window);
 		glfwPollEvents();
@@ -543,13 +621,16 @@ int main(void)
 	GLuint textures[] = { facade0, facade1, facade3, facade4, paving, ballTexture, cowTexture, depthTexture };
 	glDeleteTextures(8, textures);
 	glDeleteFramebuffers(1, &depthFBO);
+	glDeleteFramebuffers(1, &sceneFBO);    // deleting 0 does nothing, so this is fine without a screenshot
+	glDeleteRenderbuffers(1, &sceneColorBuffer);
+	glDeleteRenderbuffers(1, &sceneDepthBuffer);
 	glDeleteProgram(programID);
 	glDeleteProgram(depthProgramID);
 
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();
 
-	return 0;
+	return exitCode;
 }
 
 static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int action, int /*mode*/)
