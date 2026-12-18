@@ -1,0 +1,6 @@
+# Build output
+build/
+
+# macOS metadata that came with the lab templates
+.DS_Store
+__MACOSX/
