@@ -15,6 +15,9 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
+# The bundled GLFW and glad ask for CMake 2.8.12 and 3.0, which CMake 4 refuses;
+# this makes CMake 4 treat those requests as 3.5 (older CMake versions ignore it)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 add_subdirectory(external)
 
 include_directories(
