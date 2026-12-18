@@ -15,6 +15,7 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <iomanip>
 #include <string>
 #define _USE_MATH_DEFINES
 #include <math.h>
@@ -433,7 +434,7 @@ int main(int argc, char **argv)
 	if (screenshotFile) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
-	window = glfwCreateWindow(windowWidth, windowHeight, "Lab 3", NULL, NULL);
+	window = glfwCreateWindow(windowWidth, windowHeight, "Eternal Backrooms", NULL, NULL);
 	if (window == NULL)
 	{
 		std::cerr << "Failed to open a GLFW window." << std::endl;
@@ -551,14 +552,18 @@ int main(int argc, char **argv)
 
 	int framesDrawn = 0;
 	int exitCode = 0;
+	float fTime = 0.0f;			// Time for measuring fps
+	unsigned long frames = 0;
 	double lastTime = glfwGetTime();
 	do
 	{
+		double now = glfwGetTime();
+		float frameTime = (float)(now - lastTime);     // real time since the last frame
+		lastTime = now;
+
 		// Move the lamp around the square: 0.5 radians per second.
 		// A screenshot steps a fixed 1/60 s per frame instead, so the same command always gives the same picture.
-		double now = glfwGetTime();
-		float deltaTime = screenshotFile ? 1.0f / 60.0f : (float)(now - lastTime);
-		lastTime = now;
+		float deltaTime = screenshotFile ? 1.0f / 60.0f : frameTime;
 		if (lampMoving) lampAngle += 0.5f * deltaTime;
 		glm::vec3 lightPosition(lampRadius * cos(lampAngle), lampHeight, lampRadius * sin(lampAngle));
 
@@ -612,6 +617,19 @@ int main(int argc, char **argv)
 		// Swap buffers
 		glfwSwapBuffers(window);
 		glfwPollEvents();
+
+		// FPS in the window title, as in Lab 4:
+		// count the frames over a few seconds and take the average (in real time, also for a screenshot)
+		frames++;
+		fTime += frameTime;
+		if (fTime > 2.0f) {
+			float fps = frames / fTime;
+			frames = 0;
+			fTime = 0;
+			std::stringstream stream;
+			stream << std::fixed << std::setprecision(2) << "Eternal Backrooms | Frames per second (FPS): " << fps;
+			glfwSetWindowTitle(window, stream.str().c_str());
+		}
 
 	} // Check if the ESC key was pressed or the window was closed
 	while (!glfwWindowShouldClose(window));
