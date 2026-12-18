@@ -552,7 +552,7 @@ int main(void)
 	return 0;
 }
 
-static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode)
+static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int action, int /*mode*/)
 {
 	bool pressed = (action == GLFW_PRESS || action == GLFW_REPEAT);
 

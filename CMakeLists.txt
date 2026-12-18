@@ -20,7 +20,8 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 add_subdirectory(external)
 
-include_directories(
+# Library headers are included as system headers, so the compiler's warnings are only about our own code
+include_directories(SYSTEM
 	external/glfw-3.1.2/include/
 	external/glm-0.9.7.1/
 )
@@ -30,7 +31,8 @@ add_executable(backrooms
 	src/main.cpp
 	src/render/shader.cpp
 )
-target_include_directories(backrooms PRIVATE external/ src/)
+target_include_directories(backrooms PRIVATE src/)
+target_include_directories(backrooms SYSTEM PRIVATE external/)
 # The folder that holds shaders/ and assets/, built into the program so that it runs from any folder
 target_compile_definitions(backrooms PRIVATE PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(backrooms
@@ -38,6 +40,9 @@ target_link_libraries(backrooms
 	glfw
 	glad
 )
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(backrooms PRIVATE -Wall -Wextra)
+endif()
 
 # Lab 4: the robot animated from motion capture, with linear blend skinning.
 # Kept as submitted until its code moves into the project. Run it from build/: it loads its files from ../lab4/.
