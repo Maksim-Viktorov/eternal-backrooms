@@ -1,5 +1,6 @@
 #include <render/light_grid.h>
 
+#include <render/shadows.h>
 #include <world/hash.h>
 #include <world/world.h>
 
@@ -21,7 +22,7 @@ LightGrid::~LightGrid() {
 	glDeleteTextures(1, &texture_);
 }
 
-void LightGrid::update(const World &world, glm::vec3 centre, float time) {
+void LightGrid::update(const World &world, const Shadows &shadows, glm::vec3 centre, float time) {
 	// The grid is centred on the cell that `centre` is in
 	glm::ivec2 centreCell((int)std::floor(centre.x / cellSize), (int)std::floor(centre.z / cellSize));
 	corner_ = centreCell - glm::ivec2(size / 2);
@@ -41,6 +42,7 @@ void LightGrid::update(const World &world, glm::vec3 centre, float time) {
 					if (gx < 0 || gz < 0 || gx >= size || gz >= size) continue;
 					glm::vec4 &texel = texels_[gz * size + gx];
 					texel.r = PanelBrightness(layout->light[z][x], layout->flicker[z][x], time);
+					if (texel.r > 0.0f) texel.g = 1.0f + shadows.panelSlot(world, corner_ + glm::ivec2(gx, gz));
 					texel.b = (layout->wallX[z][x] ? 1.0f : 0.0f) + (layout->wallZ[z][x] ? 2.0f : 0.0f);
 				}
 			}

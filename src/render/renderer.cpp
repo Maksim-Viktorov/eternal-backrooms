@@ -92,7 +92,7 @@ Renderer::Renderer() {
 	lightingProgram_.flashlightPosition = glGetUniformLocation(lightingProgram_.id, "flashlightPosition");
 	lightingProgram_.flashlightDirection = glGetUniformLocation(lightingProgram_.id, "flashlightDirection");
 	lightingProgram_.flashlightViewProjection = glGetUniformLocation(lightingProgram_.id, "flashlightViewProjection");
-	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow" });
+	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
@@ -161,8 +161,9 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	if (width != width_ || height != height_) resize(width, height);
 	const glm::mat4 viewProjection = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
 
-	// The panels around the camera, as they shine now
-	lightGrid_.update(world, camera.position, time);
+	// The panels around the camera, as they shine now, with the shadow maps of the nearest ones
+	shadows_.updatePanels(world, camera.position);
+	lightGrid_.update(world, shadows_, camera.position, time);
 	const glm::ivec2 gridCorner = lightGrid_.corner();
 
 	// The flashlight, and its shadow map, seen from the light looking where the camera looks
@@ -211,6 +212,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(3, GL_TEXTURE_2D, gDepth_);
 	BindTexture(4, GL_TEXTURE_2D, lightGrid_.texture());
 	BindTexture(5, GL_TEXTURE_2D, shadows_.flashlightMap());
+	BindTexture(6, GL_TEXTURE_2D_ARRAY, shadows_.panelMaps());
 	glBindVertexArray(emptyVertexArray_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 

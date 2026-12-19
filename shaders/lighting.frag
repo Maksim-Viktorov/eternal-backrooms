@@ -12,6 +12,7 @@ uniform sampler2D gNormal;
 uniform sampler2D gEmission;
 uniform sampler2D gDepth;
 uniform sampler2D lightGrid;           // each cell's panel, walls and bounced light (see render/light_grid.h)
+uniform sampler2DArrayShadow panelShadows;    // the nearest panels' shadow maps, five faces each (see render/shadows.h)
 uniform ivec2 gridCorner;              // the cell of the light grid's texel (0, 0)
 uniform mat4 inverseViewProjection;    // from the screen back to positions measured from the floating origin
 uniform vec3 cameraPosition;
@@ -35,6 +36,8 @@ const float F0 = 0.04;                                // how much a non-metal re
 const float flashlightInner = 0.94;                   // cosines of the flashlight beam's angles: full brightness
 const float flashlightOuter = 0.90;                   // within 20 degrees, fading to nothing at 26 degrees
 const float flashlightRange = 30.0;                   // metres
+const float panelShadowNear = 0.05;                   // metres: the near and far planes of the panels' shadow maps,
+const float panelShadowFar = 7.5;                     // as in render/shadows.cpp
 const vec3 haze = vec3(0.23, 0.19, 0.085);            // the colour of the distance, warm and yellow
 const float hazeDistance = 45.0;                      // metres; see below
 
@@ -145,8 +148,47 @@ vec3 Reflectance(vec3 N, vec3 V, vec3 L, float NdotL, vec3 albedo, float alpha, 
 	return (1.0 - F) * albedo / PI + F * specular;
 }
 
-// The light a surface at `position`, facing N, sends towards the eye (along V) from the panels around it that no
-// wall hides
+// Interleaved gradient noise (Jimenez 2014): a different number in 0..1 for each pixel, without visible pattern
+float PixelNoise() {
+	return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+}
+
+// Points spread evenly over the unit disc (a Poisson disc), for soft shadow edges
+const vec2 poissonDisc[8] = vec2[8](
+	vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
+	vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893));
+
+// The faces of a panel's shadow map, as in render/shadows.cpp: where each looks, and its right and up directions
+// (what glm::lookAt makes of them)
+const vec3 faceForward[5] = vec3[5](vec3(0, -1, 0), vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 0, 1), vec3(0, 0, -1));
+const vec3 faceRight[5] = vec3[5](vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 0, -1), vec3(-1, 0, 0), vec3(1, 0, 0));
+const vec3 faceUp[5] = vec3[5](vec3(0, 0, -1), vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 1, 0));
+
+// How much of a panel's light reaches a point (0 to 1), from the panel's shadow map in `slot`. The face that sees the
+// point is the one along the biggest component of the direction from the light; there the point lands at
+// (right, up) / forward, as with any 90-degree perspective camera, and its depth follows the same projection.
+float PanelVisibility(int slot, vec3 light, vec3 position, vec3 N) {
+	vec3 d = position + N * 0.02 - light;    // from two centimetres off the surface
+	vec3 a = abs(d);
+	int face = (d.y < 0.0 && a.y >= a.x && a.y >= a.z) ? 0 : (a.x >= a.z ? (d.x > 0.0 ? 1 : 2) : (d.z > 0.0 ? 3 : 4));
+	float z = dot(d, faceForward[face]);
+	if (z <= panelShadowNear) return 1.0;
+	vec2 uv = vec2(dot(d, faceRight[face]), dot(d, faceUp[face])) / z * 0.5 + 0.5;
+	const float n = panelShadowNear, f = panelShadowFar;
+	float depth = ((f + n) / (f - n) - 2.0 * f * n / ((f - n) * z)) * 0.5 + 0.5;
+	float layer = float(slot * 5 + face);
+	// Percentage-closer filtering on four points of a disc that turns from pixel to pixel
+	float angle = 6.2831853 * PixelNoise();
+	mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+	float visible = 0.0;
+	for (int i = 0; i < 4; ++i) {
+		visible += texture(panelShadows, vec4(uv + turn * poissonDisc[i * 2] * (2.5 / 256.0), layer, depth));
+	}
+	return visible / 4.0;
+}
+
+// The light a surface at `position`, facing N, sends towards the eye (along V) from the panels around it that nothing
+// hides: by its shadow map where the panel has one, else by the wall map
 vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) {
 	ivec2 cell = ivec2(floor(position.xz / cellSize));
 	float alpha = roughness * roughness;
@@ -157,8 +199,10 @@ vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) 
 			ivec2 c = cell + ivec2(dx, dz);
 			ivec2 texel = c - gridCorner;
 			if (texel.x < 0 || texel.y < 0 || texel.x >= gridSize || texel.y >= gridSize) continue;
-			float brightness = texelFetch(lightGrid, texel, 0).r;
+			vec4 cellData = texelFetch(lightGrid, texel, 0);
+			float brightness = cellData.r;
 			if (brightness <= 0.0) continue;
+			int slot = int(cellData.g + 0.5) - 1;
 
 			vec3 toLight = vec3(c.x * cellSize, 0.0, c.y * cellSize) + panelInCell - position;
 			float distance2 = dot(toLight, toLight);
@@ -173,8 +217,13 @@ vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) 
 			float intensity = brightness * panelArea * L.y;
 			float window = clamp(1.0 - pow(distance2 / (lightRange * lightRange), 2.0), 0.0, 1.0);
 			vec3 E = panelLight * intensity * NdotL * window * window / (distance2 + 0.25);
-			if (max(E.r, max(E.g, E.b)) < 0.002) continue;    // too faint to see: not worth following the path
-			if (!WallFree(position.xz, position.xz + toLight.xz)) continue;
+			if (max(E.r, max(E.g, E.b)) < 0.002) continue;    // too faint to see: not worth a shadow test
+			if (slot >= 0) {
+				E *= PanelVisibility(slot, position + toLight, position, N);
+				if (E == vec3(0.0)) continue;
+			} else if (!WallFree(position.xz, position.xz + toLight.xz)) {
+				continue;
+			}
 
 			// A panel is not a point: widening the highlight by the panel's apparent size keeps it from shrinking
 			// to a dot on glossy surfaces (after Karis 2013)
@@ -184,16 +233,6 @@ vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) 
 	}
 	return radiance;
 }
-
-// Interleaved gradient noise (Jimenez 2014): a different number in 0..1 for each pixel, without visible pattern
-float PixelNoise() {
-	return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-}
-
-// Points spread evenly over the unit disc (a Poisson disc), for soft shadow edges
-const vec2 poissonDisc[8] = vec2[8](
-	vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
-	vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893));
 
 // How much of the flashlight reaches a point (0 to 1), from its shadow map. Percentage-closer filtering: eight
 // comparisons around the point, each one already four blended by the hardware, on a disc turned differently for
