@@ -1,0 +1,50 @@
+# Eternal Backrooms
+
+An endless Backrooms maze to walk through, generated as you go.
+Final project for CSU4405 Computer Graphics, Trinity College Dublin, 2026.
+
+## Build and run
+
+You need CMake 3.10 or newer and a C++17 compiler; the libraries are in `external/`.
+
+```
+mkdir build
+cd build
+cmake ..
+cmake --build . -j 8
+./backrooms
+```
+
+The program finds its shaders and assets from the source folder, so it runs from any folder.
+`ctest` (in `build/`) runs the tests.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| W / S or Up / Down | Walk forwards / backwards |
+| Left / Right | Turn left / right |
+| A / D | Step sideways |
+| Mouse | Look around |
+| Shift | Run |
+| N | Noclip: fly through walls, floors and ceilings |
+| Tab | Release or capture the mouse |
+| Esc | Quit |
+
+## Credits
+
+Textures, all CC0 (public domain) from [ambientCG](https://ambientcg.com), prepared by `tools/prepare_textures.sh`:
+
+- Carpet: [Fabric 028](https://ambientcg.com/a/Fabric028), coloured mustard.
+- Ceiling tiles: [Office Ceiling 001](https://ambientcg.com/a/OfficeCeiling001).
+- Concrete: [Concrete 036](https://ambientcg.com/a/Concrete036).
+
+The wallpaper, the pool tiles and the light panels are generated in code.
+
+Libraries, in `external/`, from the course's lab template:
+
+- [GLFW](https://www.glfw.org) 3.1.2 (zlib licence): window and input.
+- [glad](https://github.com/Dav1dde/glad) 2.0.4 (the generated loader is CC0 or WTFPL, plus Apache 2.0 for Khronos's specification): OpenGL 3.3 loader.
+- [GLM](https://github.com/g-truc/glm) 0.9.7.1 (MIT licence): vectors and matrices.
+- [tinygltf](https://github.com/syoyo/tinygltf) 2.9.3 (MIT licence): glTF models.
+- [stb_image and stb_image_write](https://github.com/nothings/stb) (public domain): reading and writing images.
