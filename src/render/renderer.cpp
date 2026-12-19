@@ -13,6 +13,13 @@
 // How bright the picture is made before tone mapping
 static const float exposure = 1.0f;
 
+// The light a ceiling panel gives off at full brightness: a warm white fluorescent tube, as radiance.
+// A panel of 0.78 square metres then lights the floor 2.7 m below it with an irradiance of 1.
+static const glm::vec3 panelLight = glm::vec3(1.0f, 0.95f, 0.80f) * 9.3f;
+
+// Light from everywhere, as irradiance: it stands in for the light that bounces between the walls, floor and ceiling
+static const glm::vec3 ambient = glm::vec3(0.8f, 0.75f, 0.6f);
+
 static GLuint LoadProgram(const char *vertexFile, const char *fragmentFile) {
 	std::string folder = PROJECT_DIR "/shaders/";
 	return LoadShadersFromFile((folder + vertexFile).c_str(), (folder + fragmentFile).c_str());
@@ -63,13 +70,17 @@ Renderer::Renderer() {
 	gBufferProgram_.id = LoadProgram("gbuffer.vert", "gbuffer.frag");
 	gBufferProgram_.viewProjection = glGetUniformLocation(gBufferProgram_.id, "viewProjection");
 	gBufferProgram_.chunkOffset = glGetUniformLocation(gBufferProgram_.id, "chunkOffset");
-	gBufferProgram_.time = glGetUniformLocation(gBufferProgram_.id, "time");
-	SetSamplers(gBufferProgram_.id, { "materials" });
+	gBufferProgram_.gridCorner = glGetUniformLocation(gBufferProgram_.id, "gridCorner");
+	gBufferProgram_.panelLight = glGetUniformLocation(gBufferProgram_.id, "panelLight");
+	SetSamplers(gBufferProgram_.id, { "materials", "lightGrid" });
 
 	lightingProgram_.id = LoadProgram("fullscreen.vert", "lighting.frag");
 	lightingProgram_.inverseViewProjection = glGetUniformLocation(lightingProgram_.id, "inverseViewProjection");
 	lightingProgram_.cameraPosition = glGetUniformLocation(lightingProgram_.id, "cameraPosition");
-	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth" });
+	lightingProgram_.gridCorner = glGetUniformLocation(lightingProgram_.id, "gridCorner");
+	lightingProgram_.panelLight = glGetUniformLocation(lightingProgram_.id, "panelLight");
+	lightingProgram_.ambient = glGetUniformLocation(lightingProgram_.id, "ambient");
+	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
@@ -137,6 +148,10 @@ void Renderer::render(const World &world, const Camera &camera, float time, GLui
 	if (width != width_ || height != height_) resize(width, height);
 	const glm::mat4 viewProjection = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
 
+	// The panels around the camera, as they shine now
+	lightGrid_.update(world, camera.position, time);
+	const glm::ivec2 gridCorner = lightGrid_.corner();
+
 	// 1. The G-buffer
 	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer_);
 	glViewport(0, 0, width, height);
@@ -147,8 +162,10 @@ void Renderer::render(const World &world, const Camera &camera, float time, GLui
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 	glUseProgram(gBufferProgram_.id);
 	glUniformMatrix4fv(gBufferProgram_.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
-	glUniform1f(gBufferProgram_.time, time);
+	glUniform2iv(gBufferProgram_.gridCorner, 1, &gridCorner[0]);
+	glUniform3fv(gBufferProgram_.panelLight, 1, &panelLight[0]);
 	BindTexture(0, GL_TEXTURE_2D_ARRAY, materials_);
+	BindTexture(1, GL_TEXTURE_2D, lightGrid_.texture());
 	world.draw(viewProjection, gBufferProgram_.chunkOffset, -1, -1);
 	glDisable(GL_FRAMEBUFFER_SRGB);
 
@@ -159,10 +176,14 @@ void Renderer::render(const World &world, const Camera &camera, float time, GLui
 	const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
 	glUniformMatrix4fv(lightingProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
 	glUniform3fv(lightingProgram_.cameraPosition, 1, &camera.position[0]);
+	glUniform2iv(lightingProgram_.gridCorner, 1, &gridCorner[0]);
+	glUniform3fv(lightingProgram_.panelLight, 1, &panelLight[0]);
+	glUniform3fv(lightingProgram_.ambient, 1, &ambient[0]);
 	BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
 	BindTexture(1, GL_TEXTURE_2D, gNormal_);
 	BindTexture(2, GL_TEXTURE_2D, gEmission_);
 	BindTexture(3, GL_TEXTURE_2D, gDepth_);
+	BindTexture(4, GL_TEXTURE_2D, lightGrid_.texture());
 	glBindVertexArray(emptyVertexArray_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 

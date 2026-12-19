@@ -1,6 +1,7 @@
 #pragma once
 
 #include <app/camera.h>
+#include <render/light_grid.h>
 
 #include <glad/gl.h>
 #include <glm/glm.hpp>
@@ -41,13 +42,15 @@ private:
 	// The lit picture, in HDR
 	GLuint hdrBuffer_ = 0, hdrColour_ = 0;
 
+	LightGrid lightGrid_;
+
 	struct {
 		GLuint id = 0;
-		GLint viewProjection, chunkOffset, time;
+		GLint viewProjection, chunkOffset, gridCorner, panelLight;
 	} gBufferProgram_;
 	struct {
 		GLuint id = 0;
-		GLint inverseViewProjection, cameraPosition;
+		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, ambient;
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;

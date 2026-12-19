@@ -45,6 +45,9 @@ public:
 	// Where a chunk's corner is, measured from the origin
 	glm::vec3 offsetOf(ChunkCoord coord) const;
 
+	// The layout of a chunk that is loaded (built and uploaded), or NULL
+	const ChunkLayout *layoutAt(ChunkCoord coord) const;
+
 	// Once a frame. Builds missing chunks within keepRadius: the 3 x 3 around the origin straight away, so the player
 	// never walks where nothing is built yet, and the rest on the worker, nearest first. Uploads finished chunks,
 	// at most two a frame, and frees far ones. With everythingNow, every chunk within keepRadius is built straight away.

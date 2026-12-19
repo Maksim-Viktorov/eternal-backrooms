@@ -1,0 +1,50 @@
+#include <render/light_grid.h>
+
+#include <world/hash.h>
+#include <world/world.h>
+
+#include <algorithm>
+#include <cmath>
+
+LightGrid::LightGrid() : texels_(size * size) {
+	// 16-bit floats are plenty for brightness; texelFetch reads single texels exactly, whatever the filter
+	glGenTextures(1, &texture_);
+	glBindTexture(GL_TEXTURE_2D, texture_);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, size, size, 0, GL_RGBA, GL_FLOAT, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+LightGrid::~LightGrid() {
+	glDeleteTextures(1, &texture_);
+}
+
+void LightGrid::update(const World &world, glm::vec3 centre, float time) {
+	// The grid is centred on the cell that `centre` is in
+	glm::ivec2 centreCell((int)std::floor(centre.x / cellSize), (int)std::floor(centre.z / cellSize));
+	corner_ = centreCell - glm::ivec2(size / 2);
+	std::fill(texels_.begin(), texels_.end(), glm::vec4(0.0f));
+
+	// Copy each loaded chunk's part of the grid. Chunks are counted from the origin chunk.
+	const int64_t firstX = FloorDiv(corner_.x, chunkCells), lastX = FloorDiv(corner_.x + size - 1, chunkCells);
+	const int64_t firstZ = FloorDiv(corner_.y, chunkCells), lastZ = FloorDiv(corner_.y + size - 1, chunkCells);
+	const ChunkCoord origin = world.origin();
+	for (int64_t cz = firstZ; cz <= lastZ; ++cz) {
+		for (int64_t cx = firstX; cx <= lastX; ++cx) {
+			const ChunkLayout *layout = world.layoutAt(ChunkCoord{ origin.x + cx, origin.z + cz });
+			if (layout == NULL) continue;
+			for (int z = 0; z < chunkCells; ++z) {
+				for (int x = 0; x < chunkCells; ++x) {
+					int gx = (int)cx * chunkCells + x - corner_.x, gz = (int)cz * chunkCells + z - corner_.y;
+					if (gx < 0 || gz < 0 || gx >= size || gz >= size) continue;
+					texels_[gz * size + gx].r = PanelBrightness(layout->light[z][x], layout->flicker[z][x], time);
+				}
+			}
+		}
+	}
+
+	glBindTexture(GL_TEXTURE_2D, texture_);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size, size, GL_RGBA, GL_FLOAT, texels_.data());
+}

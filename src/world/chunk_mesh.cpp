@@ -30,8 +30,7 @@ enum Facing { MinusX, PlusX, MinusY, PlusY, MinusZ, PlusZ };
 // Add one face of the axis-aligned box [lo, hi], facing outwards: two triangles whose corners go counter-clockwise
 // as seen from outside. The texture coordinates come from where the face is in the chunk, so neighbouring faces
 // line up: u runs to the right as you look at the face, and on walls v runs down from the ceiling.
-static void AddFace(ChunkMesh &mesh, glm::vec3 lo, glm::vec3 hi, Facing facing, Material material,
-	glm::vec2 light = glm::vec2(0.0f, -1.0f)) {
+static void AddFace(ChunkMesh &mesh, glm::vec3 lo, glm::vec3 hi, Facing facing, Material material) {
 	glm::vec3 c[4];    // bottom-left, bottom-right, top-right, top-left, as seen from outside
 	glm::vec3 normal, right;
 	switch (facing) {
@@ -77,7 +76,7 @@ static void AddFace(ChunkMesh &mesh, glm::vec3 lo, glm::vec3 hi, Facing facing, 
 		} else {
 			uv = glm::vec2(glm::dot(c[i], right), ceilingHeight - c[i].y) / materialRepeat[material];
 		}
-		mesh.vertices.push_back({ c[i], normal, uv, (float)material, light });
+		mesh.vertices.push_back({ c[i], normal, uv, (float)material });
 	}
 	mesh.indices.insert(mesh.indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
 }
@@ -98,14 +97,11 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 	const float cutZ[4] = { 0.0f, 0.625f, 1.25f, s };
 	for (int z = 0; z < n; ++z) {
 		for (int x = 0; x < n; ++x) {
-			Light light = layout.light[z][x];
 			for (int j = 0; j < 3; ++j) {
 				for (int i = 0; i < 3; ++i) {
 					glm::vec3 lo(x * s + cutX[i], h, z * s + cutZ[j]), hi(x * s + cutX[i + 1], h, z * s + cutZ[j + 1]);
-					if (i == 1 && j == 1 && light != Light::None) {
-						float brightness = light == Light::Off ? 0.0f : 1.0f;
-						float flicker = light == Light::Flickering ? layout.flicker[z][x] / 256.0f : -1.0f;
-						AddFace(mesh, lo, hi, MinusY, PanelDiffuser, glm::vec2(brightness, flicker));
+					if (i == 1 && j == 1 && layout.light[z][x] != Light::None) {
+						AddFace(mesh, lo, hi, MinusY, PanelDiffuser);    // how bright it shines comes from the light grid
 					} else {
 						AddFace(mesh, lo, hi, MinusY, CeilingTiles);
 					}

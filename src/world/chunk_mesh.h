@@ -17,7 +17,6 @@ struct WorldVertex {
 	glm::vec3 normal;
 	glm::vec2 uv;          // texture coordinates: one unit is one repeat of the material's texture
 	float material;        // the texture array layer
-	glm::vec2 light;       // ceiling panels: how bright (0 for a dead one), and the flicker pattern (negative: steady)
 };
 
 struct ChunkMesh {

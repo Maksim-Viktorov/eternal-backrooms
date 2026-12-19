@@ -54,6 +54,11 @@ void World::setSeed(uint64_t seed) {
 	finished_.clear();    // a chunk the worker is building now has the old seed, so update() will drop it
 }
 
+const ChunkLayout *World::layoutAt(ChunkCoord coord) const {
+	auto it = chunks_.find(coord);
+	return it == chunks_.end() ? NULL : &it->second->layout;
+}
+
 glm::vec3 World::offsetOf(ChunkCoord coord) const {
 	return glm::vec3((float)(coord.x - origin_.x) * chunkSize, 0.0f, (float)(coord.z - origin_.z) * chunkSize);
 }
@@ -90,8 +95,6 @@ void World::upload(const Built &built) {
 	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, uv));
 	glEnableVertexAttribArray(3);
 	glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, material));
-	glEnableVertexAttribArray(4);
-	glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, light));
 	glGenBuffers(1, &chunk->indexBuffer);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, chunk->indexBuffer);
 	glBufferData(GL_ELEMENT_ARRAY_BUFFER, built.mesh.indices.size() * sizeof(uint32_t), built.mesh.indices.data(), GL_STATIC_DRAW);
