@@ -17,6 +17,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -33,6 +34,8 @@
 //   Mouse               look around (Tab releases the mouse, or captures it again)
 //   Shift               run
 //   N                   noclip: fly through walls, floors and ceilings
+//   T                   teleport 1,000,000 m east
+//   G                   a new maze (a new seed)
 //   Esc                 quit
 //
 // Developer options
@@ -62,6 +65,13 @@ static bool KeyDown(int key) {
 	return glfwGetKey(window, key) == GLFW_PRESS;
 }
 
+// Keys that change the world wait for the main loop, which owns it
+static bool teleportPressed = false;
+static bool newSeedPressed = false;
+
+// One teleport goes 25,000 chunks east: 1,000,000 m
+static const int64_t teleportChunks = 25000;
+
 // Named viewpoints, so that a screenshot can be taken again from exactly the same place. They are measured in metres
 // from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed;
 // the others are chosen in the maze of the default seed, 1. The program starts from "start" unless --pose names another.
@@ -80,6 +90,14 @@ static const Pose *FindPose(const std::string &name) {
 		if (name == pose.name) return &pose;
 	}
 	return NULL;
+}
+
+// Put the player in the middle of the cell they are in. Walls stand only on cell edges and pillars only at cell
+// corners, so the middle of a cell is always free: after a teleport, or in a new maze, the player is never in a wall.
+static void MoveToCellMiddle(Player &p) {
+	p.position.x = (std::floor(p.position.x / cellSize) + 0.5f) * cellSize;
+	p.position.z = (std::floor(p.position.z / cellSize) + 0.5f) * cellSize;
+	p.velocity = glm::vec3(0.0f);
 }
 
 // Save the picture in the frame buffer that is bound now as a PNG file.
@@ -162,7 +180,7 @@ int main(int argc, char **argv)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          N noclip, Tab release or capture the mouse, Esc quit" << std::endl;
+		             "          N noclip, T teleport, G new maze, Tab release or capture the mouse, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -257,6 +275,28 @@ int main(int argc, char **argv)
 		// always gives the same picture; otherwise it is the real frame time, at most 0.1 s, so a stall is no jump.
 		float deltaTime = screenshotFile ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
 		simulatedTime += deltaTime;
+
+		// Teleport: the same place in its chunk, 25,000 chunks further east
+		if (teleportPressed)
+		{
+			teleportPressed = false;
+			ChunkCoord to = world->origin();
+			to.x += teleportChunks;
+			world->setOrigin(to);
+			glm::vec3 before = player.position;
+			MoveToCellMiddle(player);
+			std::cout << "Teleported 1,000,000 m east, to chunk (" << to.x << ", " << to.z << "). In its chunk, the player moved from ("
+			          << before.x << ", " << before.z << ") m to the middle of the cell, (" << player.position.x << ", " << player.position.z << ") m" << std::endl;
+		}
+		if (newSeedPressed)
+		{
+			newSeedPressed = false;
+			std::random_device random;
+			uint64_t newSeed = ((uint64_t)random() << 32) | random();
+			world->setSeed(newSeed);
+			MoveToCellMiddle(player);
+			std::cout << "A new maze, from seed " << newSeed << std::endl;
+		}
 
 		// Floating origin: once the player has walked into another chunk, that chunk becomes the origin,
 		// and the player moves back by whole chunks, so their position stays within [0, 40) m
@@ -359,6 +399,8 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	if (key == GLFW_KEY_TAB && action == GLFW_PRESS) SetMouseCaptured(!mouseCaptured);
 
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
+	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
+	if (key == GLFW_KEY_G && action == GLFW_PRESS) newSeedPressed = true;
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);
