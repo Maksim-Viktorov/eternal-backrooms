@@ -28,8 +28,21 @@ The program finds its shaders and assets from the source folder, so it runs from
 | Mouse | Look around |
 | Shift | Run |
 | N | Noclip: fly through walls, floors and ceilings |
+| T | Teleport 1,000,000 m east |
+| G | A new maze, from a new random seed |
+| 6 | The map view: the maze from above, each chunk coloured by its zone |
 | Tab | Release or capture the mouse |
 | Esc | Quit |
+
+## Developer options
+
+| Option | Effect |
+| --- | --- |
+| `--seed n` | Build the maze from seed n (1 if not given) |
+| `--pose name` | Start from a named viewpoint: `start` (the default) or `corridor` |
+| `--view map` | Start in the map view |
+| `--screenshot file.png [--frames n]` | Draw n frames (1 if not given) in a hidden window, save the last one as a PNG file, and quit |
+| `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, and quit |
 
 ## Credits
 
