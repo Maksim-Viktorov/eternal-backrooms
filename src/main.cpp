@@ -26,9 +26,13 @@
 // shadow map and the shaders work as they did there, but everything is now in metres.
 //
 // Controls
-//   Mouse         look around (Tab releases the mouse, or captures it again)
-//   Left / Right  turn left / right
-//   Esc           quit
+//   W / S or Up / Down  walk forwards / backwards
+//   Left / Right        turn left / right
+//   A / D               step sideways
+//   Mouse               look around (Tab releases the mouse, or captures it again)
+//   Shift               run
+//   N                   noclip: fly through walls, floors and ceilings
+//   Esc                 quit
 //
 // Developer option
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
@@ -47,6 +51,13 @@ static const float turnSpeed = 2.0f;              // Left / Right keys, in radia
 static const float mouseSensitivity = 0.0025f;    // radians per pixel of mouse movement
 static bool mouseCaptured = false;
 static double lastCursorX = 0.0, lastCursorY = 0.0;
+
+// The player walks the camera around
+static Player player;
+
+static bool KeyDown(int key) {
+	return glfwGetKey(window, key) == GLFW_PRESS;
+}
 
 // The light: one point light just under the ceiling of the main room, warm like a fluorescent panel
 static glm::vec3 lightPosition(-0.5f, 2.45f, 0.8f);
@@ -282,7 +293,12 @@ int main(int argc, char **argv)
 	glfwSetKeyCallback(window, key_callback);
 
 	// Capture the mouse for looking around, except for a screenshot, which takes no input
-	if (!screenshotFile) SetMouseCaptured(true);
+	if (!screenshotFile)
+	{
+		SetMouseCaptured(true);
+		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
+		             "          N noclip, Tab release or capture the mouse, Esc quit" << std::endl;
+	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
 	int version = gladLoadGL(glfwGetProcAddress);
@@ -332,8 +348,8 @@ int main(int argc, char **argv)
 	for (const Rect &wall : walls) meshes.push_back(MakeBlock(wall, ceilingHeight, 1.0f, wallpaper));
 	for (Mesh &m : meshes) m.initialize();
 
-	// Start at eye height (1.6 m) in a corner of the main room, looking across it at the pillar and the doorway
-	camera.position = glm::vec3(-4.2f, 1.6f, 3.2f);
+	// Start in a corner of the main room, looking across it at the pillar and the doorway
+	player.position = glm::vec3(-4.2f, eyeHeight, 3.2f);
 	camera.yaw = glm::radians(45.0f);
 
 	// Shadow map: a depth texture attached to a frame buffer object (FBO), as in part A
@@ -409,8 +425,7 @@ int main(int argc, char **argv)
 		float deltaTime = screenshotFile ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
 
 		// Look around: Left / Right turn at a steady speed, and the mouse turns by how far it moved
-		float turnKeys = (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS ? 1.0f : 0.0f)
-			- (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS ? 1.0f : 0.0f);
+		float turnKeys = (KeyDown(GLFW_KEY_RIGHT) ? 1.0f : 0.0f) - (KeyDown(GLFW_KEY_LEFT) ? 1.0f : 0.0f);
 		camera.turn(turnSpeed * turnKeys * deltaTime, 0.0f);
 		double cursorX, cursorY;
 		glfwGetCursorPos(window, &cursorX, &cursorY);
@@ -421,6 +436,14 @@ int main(int argc, char **argv)
 		}
 		lastCursorX = cursorX;
 		lastCursorY = cursorY;
+
+		// Walk the way the camera faces, sliding along the walls; the player then puts the camera at its eye
+		PlayerInput input;
+		input.forward = (KeyDown(GLFW_KEY_W) || KeyDown(GLFW_KEY_UP) ? 1.0f : 0.0f)
+			- (KeyDown(GLFW_KEY_S) || KeyDown(GLFW_KEY_DOWN) ? 1.0f : 0.0f);
+		input.strafe = (KeyDown(GLFW_KEY_D) ? 1.0f : 0.0f) - (KeyDown(GLFW_KEY_A) ? 1.0f : 0.0f);
+		input.run = KeyDown(GLFW_KEY_LEFT_SHIFT) || KeyDown(GLFW_KEY_RIGHT_SHIFT);
+		player.update(input, camera, deltaTime, walls);
 
 		// Light-space view and projection: a camera at the light, looking straight down
 		glm::mat4 lightView = glm::lookAt(lightPosition, lightPosition + glm::vec3(0.0f, -1.0f, 0.0f), lightUp);
@@ -508,6 +531,8 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 {
 	// Tab releases the mouse (to use other windows), or captures it again
 	if (key == GLFW_KEY_TAB && action == GLFW_PRESS) SetMouseCaptured(!mouseCaptured);
+
+	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);

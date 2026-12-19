@@ -30,6 +30,7 @@ include_directories(SYSTEM
 add_executable(backrooms
 	src/main.cpp
 	src/app/camera.cpp
+	src/app/player.cpp
 	src/render/shader.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
@@ -63,6 +64,7 @@ target_link_libraries(lab4_character
 enable_testing()
 add_executable(collision_test
 	tests/collision_test.cpp
+	src/app/camera.cpp
 	src/app/player.cpp
 )
 target_include_directories(collision_test PRIVATE src/)

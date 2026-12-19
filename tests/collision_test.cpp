@@ -1,4 +1,4 @@
-// Tests for the player's collision with walls (src/app/player.cpp).
+// Tests for the player's movement and its collision with walls (src/app/player.cpp).
 // ctest runs this program: it prints every failed check and exits with 1 if any failed.
 
 #include <app/player.h>
@@ -105,12 +105,78 @@ static void TestPushOutFromInside() {
 	CHECK(std::abs(centre.y) < 1e-6f);
 }
 
+// The plan's check for M1: the player runs diagonally into a corner of the room, with the keys and camera
+// as the program uses them, and is never inside a wall; it ends up in the corner, with the camera at eye height
+static void TestPlayerRunsIntoCorner() {
+	std::vector<Rect> walls = Room();
+	Player player;
+	Camera camera;
+	camera.yaw = glm::radians(-45.0f);    // facing (-x, -z): the north-west corner
+	PlayerInput input;
+	input.forward = 1.0f;
+	input.run = true;
+	bool overlapped = false;
+	for (int frame = 0; frame < 600; ++frame) {    // 10 s at 60 frames per second
+		player.update(input, camera, 1.0f / 60.0f, walls);
+		if (OverlapsAnyWall(glm::vec2(player.position.x, player.position.z), playerRadius, walls)) overlapped = true;
+	}
+	CHECK(!overlapped);
+	CHECK(std::abs(player.position.x - (-5.0f + playerRadius)) < 1e-3f);
+	CHECK(std::abs(player.position.z - (-4.0f + playerRadius)) < 1e-3f);
+	CHECK(std::abs(camera.position.y - eyeHeight) < 0.01f);    // stopped in the corner, so the head-bob has died away
+}
+
+// Walking and running settle at 1.4 and 3.5 m/s, and walking diagonally (forward and sideways keys together) is not faster
+static void TestSpeeds() {
+	std::vector<Rect> noWalls;
+	for (bool run : { false, true }) {
+		for (float strafe : { 0.0f, 1.0f }) {
+			Player player;
+			Camera camera;
+			PlayerInput input;
+			input.forward = 1.0f;
+			input.strafe = strafe;
+			input.run = run;
+			for (int frame = 0; frame < 120; ++frame) player.update(input, camera, 1.0f / 60.0f, noWalls);
+			glm::vec3 before = player.position;
+			player.update(input, camera, 1.0f / 60.0f, noWalls);
+			float speed = glm::length(player.position - before) * 60.0f;
+			CHECK(std::abs(speed - (run ? runSpeed : walkSpeed)) < 0.01f);
+		}
+	}
+}
+
+// Noclip flies through a wall and upwards where the camera looks;
+// walking again puts the player back on the floor, on the side of the wall it reached
+static void TestNoclip() {
+	std::vector<Rect> walls = { { { -0.06f, -3.0f }, { 0.06f, 3.0f } } };
+	Player player;
+	player.position = glm::vec3(-1.0f, eyeHeight, 0.0f);
+	Camera camera;
+	camera.yaw = glm::radians(90.0f);      // facing +x, towards the wall
+	camera.pitch = glm::radians(20.0f);    // and a little upwards
+	PlayerInput input;
+	input.forward = 1.0f;
+	player.noclip = true;
+	for (int frame = 0; frame < 120; ++frame) player.update(input, camera, 1.0f / 60.0f, walls);
+	CHECK(player.position.x > 1.0f);
+	CHECK(player.position.y > eyeHeight + 0.5f);
+
+	player.noclip = false;
+	player.update(PlayerInput(), camera, 1.0f / 60.0f, walls);
+	CHECK(std::abs(player.position.y - eyeHeight) < 1e-6f);
+	CHECK(player.position.x > 0.06f + playerRadius - 1e-3f);
+}
+
 int main() {
 	TestDiagonalIntoCorner();
 	TestSlideAlongWall();
 	TestNoTunnelling();
 	TestDoorways();
 	TestPushOutFromInside();
-	if (failures == 0) std::cout << "All collision tests passed" << std::endl;
+	TestPlayerRunsIntoCorner();
+	TestSpeeds();
+	TestNoclip();
+	if (failures == 0) std::cout << "All player and collision tests passed" << std::endl;
 	return failures == 0 ? 0 : 1;
 }
