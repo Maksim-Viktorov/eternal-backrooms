@@ -279,13 +279,14 @@ void main() {
 	vec4 normalRoughness = texture(gNormal, screenUV);
 	vec3 N = OctahedralDecode(normalRoughness.xy);
 	vec3 V = normalize(cameraPosition - position);
-	vec3 emission = texture(gEmission, screenUV).rgb;
 
-	vec3 bounce = bounceLight * BounceShare(position);
-
-	// The bounced light comes from all around, so only its diffuse part counts: albedo / pi of it (Lambert)
-	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z) + FlashlightLighting(position, N, V, albedo, normalRoughness.z)
-		+ albedo / PI * bounce + emission;
+	// The panels and the flashlight; the bounced light, which comes from all around, so only its diffuse part
+	// counts: albedo / pi of it (Lambert); and the light the surface gives off. The last two are read after the
+	// panel loop, so that the GPU need not keep them in registers all through it.
+	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z);
+	colour += FlashlightLighting(position, N, V, albedo, normalRoughness.z);
+	colour += albedo / PI * bounceLight * BounceShare(position);
+	colour += texture(gEmission, screenUV).rgb;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,
 	// so the edge of the built maze (at least 80 m away) is never seen
