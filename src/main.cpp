@@ -177,6 +177,10 @@ int main(int argc, char **argv)
 	}
 	glfwMakeContextCurrent(window);
 
+	// A hidden window is on no screen, so the X server has no real vertical blank for it and paces its buffer swaps
+	// with a slow stand-in clock instead. So a hidden window does not wait for the vertical blank.
+	if (screenshotFile) glfwSwapInterval(0);
+
 	// Ensure we can capture the escape key being pressed below
 	glfwSetInputMode(window, GLFW_STICKY_KEYS, GL_TRUE);
 	glfwSetKeyCallback(window, key_callback);
