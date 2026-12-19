@@ -179,6 +179,14 @@ void Shadows::drawPanel(const World &world, int slot) {
 	slots_[slot].drawn = true;
 }
 
+uint32_t Shadows::drawnSlots() const {
+	uint32_t bits = 0;
+	for (int s = 0; s < panelSlots; ++s) {
+		if (slots_[s].drawn) bits |= 1u << s;
+	}
+	return bits;
+}
+
 int Shadows::panelSlot(const World &world, glm::ivec2 cell) const {
 	const ChunkCoord origin = world.origin();
 	auto it = slotOfCell_.find(std::make_pair(origin.x * chunkCells + cell.x, origin.z * chunkCells + cell.y));

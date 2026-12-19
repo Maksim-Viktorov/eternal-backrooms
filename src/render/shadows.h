@@ -47,6 +47,9 @@ public:
 	// A depth texture array set up for hardware depth comparison (sampler2DArrayShadow)
 	GLuint panelMaps() const { return panelDepth_; }
 
+	// Which slots hold a drawn map: bit s for slot s
+	uint32_t drawnSlots() const;
+
 	// The view-projection matrix of a panel map's face, for a light at `light`
 	static glm::mat4 PanelFaceViewProjection(glm::vec3 light, int face);
 

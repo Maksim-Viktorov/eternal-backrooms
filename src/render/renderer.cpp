@@ -28,6 +28,11 @@ static const float flashlightNear = 0.1f, flashlightFar = 30.0f;    // metres: w
 // Each cell gets a share of it, from the light grid; the ray-traced light will replace this stand-in.
 static const glm::vec3 bounceLight = glm::vec3(0.8f, 0.75f, 0.6f);
 
+const char *ViewName(View view) {
+	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "shadows", "map" };
+	return names[(int)view];
+}
+
 static GLuint LoadProgram(const char *vertexFile, const char *fragmentFile) {
 	std::string folder = PROJECT_DIR "/shaders/";
 	return LoadShadersFromFile((folder + vertexFile).c_str(), (folder + fragmentFile).c_str());
@@ -106,6 +111,22 @@ Renderer::Renderer() {
 	mapProgram_.playerPosition = glGetUniformLocation(mapProgram_.id, "playerPosition");
 	SetSamplers(mapProgram_.id, { "materials" });
 
+	debugProgram_.id = LoadProgram("fullscreen.vert", "debug.frag");
+	debugProgram_.view = glGetUniformLocation(debugProgram_.id, "view");
+	debugProgram_.inverseViewProjection = glGetUniformLocation(debugProgram_.id, "inverseViewProjection");
+	debugProgram_.cameraPosition = glGetUniformLocation(debugProgram_.id, "cameraPosition");
+	debugProgram_.flashlightDrawn = glGetUniformLocation(debugProgram_.id, "flashlightDrawn");
+	debugProgram_.panelSlotsDrawn = glGetUniformLocation(debugProgram_.id, "panelSlotsDrawn");
+	SetSamplers(debugProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "flashlightDepth", "panelDepths" });
+
+	// A sampler object's settings replace those of the texture bound to the same unit, while it is bound there
+	glGenSamplers(1, &rawDepthSampler_);
+	glSamplerParameteri(rawDepthSampler_, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+	glSamplerParameteri(rawDepthSampler_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glSamplerParameteri(rawDepthSampler_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glSamplerParameteri(rawDepthSampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glSamplerParameteri(rawDepthSampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
 	glGenVertexArrays(1, &emptyVertexArray_);
 	glUseProgram(0);
 }
@@ -113,11 +134,13 @@ Renderer::Renderer() {
 Renderer::~Renderer() {
 	freeTargets();
 	glDeleteVertexArrays(1, &emptyVertexArray_);
+	glDeleteSamplers(1, &rawDepthSampler_);
 	glDeleteTextures(1, &materials_);
 	glDeleteProgram(gBufferProgram_.id);
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(toneMapProgram_.id);
 	glDeleteProgram(mapProgram_.id);
+	glDeleteProgram(debugProgram_.id);
 }
 
 void Renderer::freeTargets() {
@@ -231,6 +254,27 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 	timers_.endFrame();
+
+	// 4. A debug view, over the picture
+	if (settings.view != View::Final) {
+		glUseProgram(debugProgram_.id);
+		glUniform1i(debugProgram_.view, (GLint)settings.view);
+		glUniformMatrix4fv(debugProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
+		glUniform3fv(debugProgram_.cameraPosition, 1, &camera.position[0]);
+		glUniform1i(debugProgram_.flashlightDrawn, settings.flashlight ? 1 : 0);
+		glUniform1i(debugProgram_.panelSlotsDrawn, (GLint)shadows_.drawnSlots());
+		BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
+		BindTexture(1, GL_TEXTURE_2D, gNormal_);
+		BindTexture(2, GL_TEXTURE_2D, gEmission_);
+		BindTexture(3, GL_TEXTURE_2D, gDepth_);
+		BindTexture(4, GL_TEXTURE_2D, shadows_.flashlightMap());
+		BindTexture(5, GL_TEXTURE_2D_ARRAY, shadows_.panelMaps());
+		glBindSampler(4, rawDepthSampler_);
+		glBindSampler(5, rawDepthSampler_);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glBindSampler(4, 0);
+		glBindSampler(5, 0);
+	}
 
 	glBindVertexArray(0);
 	glEnable(GL_DEPTH_TEST);

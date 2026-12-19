@@ -10,9 +10,15 @@
 
 class World;
 
+// The debug views (key 6): the final picture, or one of the things it is made of. shaders/debug.frag numbers
+// them the same way.
+enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, ShadowMaps, Map, count };
+const char *ViewName(View view);    // as --view takes it: "final", "albedo", ...
+
 // What to draw, besides the maze itself
 struct RenderSettings {
 	bool flashlight = false;
+	View view = View::Final;
 };
 
 // Draws the maze in passes (deferred shading):
@@ -21,6 +27,7 @@ struct RenderSettings {
 //   2. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
 //      so the cost of lighting does not multiply with the number of objects drawn
 //   3. tone mapping: from HDR to the screen's 0..1, with gamma
+//   4. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
 // The map view is drawn in a single pass instead, straight into the target.
 class Renderer {
 public:
@@ -47,6 +54,7 @@ private:
 	int width_ = 0, height_ = 0;
 	GLuint materials_ = 0;                  // texture array, one layer per material
 	GLuint emptyVertexArray_ = 0;           // full-screen passes make their triangle from gl_VertexID alone
+	GLuint rawDepthSampler_ = 0;            // reads a shadow map's depths themselves, without comparison
 
 	// The G-buffer: three colour targets and depth
 	GLuint gBuffer_ = 0, gAlbedo_ = 0, gNormal_ = 0, gEmission_ = 0, gDepth_ = 0;
@@ -74,4 +82,8 @@ private:
 		GLuint id = 0;
 		GLint viewProjection, chunkOffset, zoneTint, chunkShade, playerPosition;
 	} mapProgram_;
+	struct {
+		GLuint id = 0;
+		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn;
+	} debugProgram_;
 };

@@ -36,13 +36,14 @@
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
-//   6                   the map view: the maze from above, chunks coloured by zone
+//   6                   the next debug view: albedo, normals, roughness, emission, depth, the shadow maps,
+//                       the map (the maze from above, chunks coloured by zone), and back to the final picture
 //   Esc                 quit
 //
 // Developer options
 //   --seed n                             build the maze from seed n (1 if not given)
 //   --pose name                          start from a named viewpoint (see poses[] below)
-//   --view map                           start in the map view
+//   --view name                          start in a debug view (see ViewName in src/render/renderer.cpp)
 //   --flashlight                         start with the flashlight on
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
@@ -74,10 +75,7 @@ static bool KeyDown(int key) {
 static bool teleportPressed = false;
 static bool newSeedPressed = false;
 
-// The map view (key 6): the maze from above
-static bool mapView = false;
-
-// What the renderer draws besides the maze, such as the flashlight (key F)
+// What the renderer draws besides the maze: the flashlight (key F), and which debug view (key 6)
 static RenderSettings renderSettings;
 
 // One teleport goes 25,000 chunks east: 1,000,000 m
@@ -162,14 +160,27 @@ int main(int argc, char **argv)
 				return 1;
 			}
 		}
-		else if (arg == "--view" && i + 1 < argc && std::string(argv[i + 1]) == "map") { mapView = true; ++i; }
+		else if (arg == "--view" && i + 1 < argc)
+		{
+			std::string name = argv[++i];
+			int view = 0;
+			while (view < (int)View::count && name != ViewName((View)view)) ++view;
+			if (view == (int)View::count)
+			{
+				std::cerr << "Unknown view " << name << ". The views are:";
+				for (int v = 0; v < (int)View::count; ++v) std::cerr << " " << ViewName((View)v);
+				std::cerr << std::endl;
+				return 1;
+			}
+			renderSettings.view = (View)view;
+		}
 		else if (arg == "--flashlight") renderSettings.flashlight = true;
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view map] [--flashlight] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
@@ -213,7 +224,7 @@ int main(int argc, char **argv)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          F flashlight, N noclip, T teleport, G new maze, 6 map, Tab release or capture the mouse, Esc quit" << std::endl;
+		             "          F flashlight, N noclip, T teleport, G new maze, 6 debug view, Tab release or capture the mouse, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -368,7 +379,7 @@ int main(int argc, char **argv)
 		player.update(input, camera, deltaTime, nearbyWalls);
 
 		// Draw the maze, into the window (or the hidden window's FBO)
-		if (mapView) renderer->renderMap(*world, camera, sceneFBO, width, height);
+		if (renderSettings.view == View::Map) renderer->renderMap(*world, camera, sceneFBO, width, height);
 		else renderer->render(*world, camera, simulatedTime, renderSettings, sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
@@ -453,7 +464,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
 	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
 	if (key == GLFW_KEY_G && action == GLFW_PRESS) newSeedPressed = true;
-	if (key == GLFW_KEY_6 && action == GLFW_PRESS) mapView = !mapView;
+	if (key == GLFW_KEY_6 && action == GLFW_PRESS)
+	{
+		renderSettings.view = (View)(((int)renderSettings.view + 1) % (int)View::count);
+		std::cout << "View: " << ViewName(renderSettings.view) << std::endl;
+	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);
