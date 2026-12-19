@@ -45,6 +45,8 @@
 //   --view map                           start in the map view
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
+//   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
+//                                        fly 5 s more, in a hidden window and 1/60 s steps; print the slowest frame, quit
 
 static GLFWwindow *window;
 static int windowWidth = 1280;
@@ -76,6 +78,17 @@ static bool mapView = false;
 
 // One teleport goes 25,000 chunks east: 1,000,000 m
 static const int64_t teleportChunks = 25000;
+
+// The flight test (--flight-test): what it measures, and when it teleports, makes a new maze and stops,
+// in seconds of game time
+struct FlightTest {
+	bool on = false;
+	const float teleportAt = 120.0f, newMazeAt = 125.0f, stopAt = 130.0f;
+	bool teleported = false, newMaze = false;
+	int frames = 0, slowFrames = 0, slowestFrame = 0, bordersCrossed = 0;
+	double slowest = 0.0;    // seconds
+};
+static FlightTest flight;
 
 // Named viewpoints, so that a screenshot can be taken again from exactly the same place. They are measured in metres
 // from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed;
@@ -145,9 +158,10 @@ int main(int argc, char **argv)
 		else if (arg == "--view" && i + 1 < argc && std::string(argv[i + 1]) == "map") { mapView = true; ++i; }
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
+		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view map] [--screenshot file.png [--frames n]]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view map] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
@@ -164,8 +178,9 @@ int main(int argc, char **argv)
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // For MacOS
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-	// A screenshot is drawn in a hidden window, so nothing appears on the screen
-	if (screenshotFile) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
+	// A screenshot or the flight test is drawn in a hidden window, so nothing appears on the screen
+	const bool hidden = screenshotFile != NULL || flight.on;
+	if (hidden) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
 	window = glfwCreateWindow(windowWidth, windowHeight, "Eternal Backrooms", NULL, NULL);
@@ -179,14 +194,14 @@ int main(int argc, char **argv)
 
 	// A hidden window is on no screen, so the X server has no real vertical blank for it and paces its buffer swaps
 	// with a slow stand-in clock instead. So a hidden window does not wait for the vertical blank.
-	if (screenshotFile) glfwSwapInterval(0);
+	if (hidden) glfwSwapInterval(0);
 
 	// Ensure we can capture the escape key being pressed below
 	glfwSetInputMode(window, GLFW_STICKY_KEYS, GL_TRUE);
 	glfwSetKeyCallback(window, key_callback);
 
-	// Capture the mouse for looking around, except for a screenshot, which takes no input
-	if (!screenshotFile)
+	// Capture the mouse for looking around, except in a hidden window, which takes no input
+	if (!hidden)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
@@ -239,10 +254,10 @@ int main(int argc, char **argv)
 	std::vector<Rect> nearbyWalls;
 
 	// Where the scene is drawn: normally the window (frame buffer 0).
-	// A screenshot draws into an FBO of the same size instead: OpenGL does not promise to keep
+	// A hidden window draws into an FBO of the same size instead: OpenGL does not promise to keep
 	// the pixels of a window that is not on the screen, but an FBO's pixels can always be read back.
 	GLuint sceneFBO = 0, sceneColorBuffer = 0, sceneDepthBuffer = 0;
-	if (screenshotFile)
+	if (hidden)
 	{
 		int width, height;
 		glfwGetFramebufferSize(window, &width, &height);
@@ -285,10 +300,22 @@ int main(int argc, char **argv)
 		float frameTime = (float)(now - lastTime);     // real time since the last frame
 		lastTime = now;
 
-		// Time step for moving and turning. A screenshot steps a fixed 1/60 s per frame, so the same command
-		// always gives the same picture; otherwise it is the real frame time, at most 0.1 s, so a stall is no jump.
-		float deltaTime = screenshotFile ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
+		// Time step for moving and turning. A hidden window steps a fixed 1/60 s per frame, so the same command
+		// always gives the same result; otherwise it is the real frame time, at most 0.1 s, so a stall is no jump.
+		float deltaTime = hidden ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
 		simulatedTime += deltaTime;
+
+		// The flight test presses T after 2 minutes of flying, and G 5 s later
+		if (flight.on && !flight.teleported && simulatedTime >= flight.teleportAt)
+		{
+			flight.teleported = true;
+			teleportPressed = true;
+		}
+		if (flight.on && !flight.newMaze && simulatedTime >= flight.newMazeAt)
+		{
+			flight.newMaze = true;
+			newSeedPressed = true;
+		}
 
 		// Teleport: the same place in its chunk, 25,000 chunks further east
 		if (teleportPressed)
@@ -321,6 +348,7 @@ int main(int argc, char **argv)
 			ChunkCoord origin = world->origin();
 			world->setOrigin(ChunkCoord{ origin.x + chunksX, origin.z + chunksZ });
 			player.position -= glm::vec3((float)chunksX * chunkSize, 0.0f, (float)chunksZ * chunkSize);
+			++flight.bordersCrossed;
 		}
 
 		// Build, upload and free chunks around the player. A screenshot builds everything in sight at once.
@@ -345,6 +373,16 @@ int main(int argc, char **argv)
 			- (KeyDown(GLFW_KEY_S) || KeyDown(GLFW_KEY_DOWN) ? 1.0f : 0.0f);
 		input.strafe = (KeyDown(GLFW_KEY_D) ? 1.0f : 0.0f) - (KeyDown(GLFW_KEY_A) ? 1.0f : 0.0f);
 		input.run = KeyDown(GLFW_KEY_LEFT_SHIFT) || KeyDown(GLFW_KEY_RIGHT_SHIFT);
+		if (flight.on)
+		{
+			// Noclip at full speed (7 m/s), heading east and weaving gently from side to side
+			player.noclip = true;
+			input.forward = 1.0f;
+			input.strafe = 0.0f;
+			input.run = true;
+			camera.yaw = glm::radians(90.0f) + 0.6f * std::sin(0.2f * simulatedTime);
+			camera.pitch = 0.0f;
+		}
 		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
 		player.update(input, camera, deltaTime, nearbyWalls);
 
@@ -385,6 +423,30 @@ int main(int argc, char **argv)
 		{
 			if (!SaveScreenshot(screenshotFile, width, height)) exitCode = 1;
 			glfwSetWindowShouldClose(window, GL_TRUE);
+		}
+
+		// The flight test times each whole frame, waiting until the GPU has finished drawing it
+		if (flight.on)
+		{
+			glFinish();
+			double took = glfwGetTime() - now;
+			++flight.frames;
+			if (took > flight.slowest)
+			{
+				flight.slowest = took;
+				flight.slowestFrame = flight.frames;
+			}
+			if (took > 0.050) ++flight.slowFrames;
+			if (simulatedTime >= flight.stopAt)
+			{
+				std::cout << "Flight test: " << flight.frames << " frames, " << simulatedTime << " s of flight at 7 m/s, "
+				          << flight.bordersCrossed << " chunk borders crossed, " << world->chunksBuilt() << " chunks built, "
+				          << world->chunksFreed() << " freed, " << world->chunksLoaded() << " loaded at the end\n"
+				          << "Slowest frame: " << flight.slowest * 1000.0 << " ms (frame " << flight.slowestFrame << "). Frames over 50 ms: "
+				          << flight.slowFrames << std::endl;
+				if (flight.slowFrames > 0) exitCode = 1;
+				glfwSetWindowShouldClose(window, GL_TRUE);
+			}
 		}
 
 		// Swap buffers
