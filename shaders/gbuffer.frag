@@ -19,6 +19,10 @@ uniform vec3 panelLight;             // the light a panel gives off at full brig
 const float cellSize = 2.5;
 const int panelDiffuser = 3;         // the Material list in world/chunk_mesh.h
 
+// How rough each material is (0 a mirror, 1 fully matt), in the order of the Material list in world/chunk_mesh.h:
+// wallpaper, carpet, ceiling tiles, panel diffuser, concrete, pool tiles
+const float roughness[6] = float[6](0.7, 0.95, 0.9, 0.4, 0.8, 0.25);
+
 // Octahedral normal encoding (Cigolle et al. 2014): the unit sphere folded onto a square, two numbers per normal
 vec2 SignNotZero(vec2 v) {
 	return vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
@@ -29,12 +33,13 @@ vec2 OctahedralEncode(vec3 n) {
 }
 
 void main() {
+	int m = int(material + 0.5);
 	albedoOut = vec4(texture(materials, vec3(uv, material)).rgb, 1.0);
-	normalOut = vec4(OctahedralEncode(normalize(worldNormal)), 0.8, 0.0);
+	normalOut = vec4(OctahedralEncode(normalize(worldNormal)), roughness[m], 0.0);
 
 	// A ceiling panel glows as brightly as its light shines, which the light grid has for the cell it is in
 	vec3 emission = vec3(0.0);
-	if (int(material + 0.5) == panelDiffuser) {
+	if (m == panelDiffuser) {
 		ivec2 texel = ivec2(floor(worldPosition.xz / cellSize)) - gridCorner;
 		emission = panelLight * texelFetch(lightGrid, texel, 0).r;
 	}

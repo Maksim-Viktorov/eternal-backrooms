@@ -24,6 +24,7 @@ const float cellSize = 2.5;
 const vec3 panelInCell = vec3(1.25, 2.69, 0.9375);    // the middle of a cell's panel, 1 cm below the ceiling
 const float panelArea = 1.25 * 0.625;                 // square metres
 const float lightRange = 7.0;                         // metres: beyond this a panel adds nothing
+const float F0 = 0.04;                                // how much a non-metal reflects when seen straight on
 const vec3 haze = vec3(0.23, 0.19, 0.085);            // the colour of the distance, warm and yellow
 const float hazeDistance = 45.0;                      // metres; see below
 
@@ -107,10 +108,29 @@ float BounceShare(vec3 position) {
 	return weight > 0.0 ? sum / weight : 0.0;
 }
 
-// The light that reaches a point at `position`, facing N, from the panels around it that no wall hides, as irradiance
-vec3 PanelIrradiance(vec3 position, vec3 N) {
+// The GGX (Trowbridge-Reitz) distribution of microfacet normals (Walter et al. 2007), for alpha = roughness squared
+float DistributionGGX(float NdotH, float alpha) {
+	float a2 = alpha * alpha;
+	float d = NdotH * NdotH * (a2 - 1.0) + 1.0;
+	return a2 / (PI * d * d);
+}
+
+// Smith's height-correlated masking and shadowing for GGX, with the 1 / (4 NdotL NdotV) of the microfacet model
+// folded in (Heitz 2014)
+float VisibilitySmithGGX(float NdotV, float NdotL, float alpha) {
+	float a2 = alpha * alpha;
+	float v = NdotL * sqrt(NdotV * NdotV * (1.0 - a2) + a2);
+	float l = NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2);
+	return 0.5 / (v + l);
+}
+
+// The light a surface at `position`, facing N, sends towards the eye (along V) from the panels around it that no
+// wall hides: Lambert's diffuse term plus a GGX microfacet specular term (Cook and Torrance 1982)
+vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) {
 	ivec2 cell = ivec2(floor(position.xz / cellSize));
-	vec3 irradiance = vec3(0.0);
+	float NdotV = max(dot(N, V), 1e-4);
+	float alpha = roughness * roughness;
+	vec3 radiance = vec3(0.0);
 	// A panel more than 3 cells away along x or z is more than 7.5 m away, beyond lightRange
 	for (int dz = -3; dz <= 3; ++dz) {
 		for (int dx = -3; dx <= 3; ++dx) {
@@ -134,10 +154,19 @@ vec3 PanelIrradiance(vec3 position, vec3 N) {
 			float window = clamp(1.0 - pow(distance2 / (lightRange * lightRange), 2.0), 0.0, 1.0);
 			vec3 E = panelLight * intensity * NdotL * window * window / (distance2 + 0.25);
 			if (max(E.r, max(E.g, E.b)) < 0.002) continue;    // too faint to see: not worth following the path
-			if (WallFree(position.xz, position.xz + toLight.xz)) irradiance += E;
+			if (!WallFree(position.xz, position.xz + toLight.xz)) continue;
+
+			// Fresnel (Schlick 1994): surfaces reflect more at grazing angles; what is not reflected is diffused
+			vec3 H = normalize(L + V);
+			float F = F0 + (1.0 - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+			// A panel is not a point: widening the highlight by the panel's apparent size keeps it from shrinking
+			// to a dot on glossy surfaces (after Karis 2013)
+			float alphaWide = min(1.0, alpha + 0.3 * inversesqrt(distance2));
+			float specular = DistributionGGX(max(dot(N, H), 0.0), alphaWide) * VisibilitySmithGGX(NdotV, NdotL, alpha);
+			radiance += E * ((1.0 - F) * albedo / PI + F * specular);
 		}
 	}
-	return irradiance;
+	return radiance;
 }
 
 void main() {
@@ -151,13 +180,15 @@ void main() {
 	vec3 position = p.xyz / p.w;
 
 	vec3 albedo = texture(gAlbedo, screenUV).rgb;
-	vec3 N = OctahedralDecode(texture(gNormal, screenUV).xy);
+	vec4 normalRoughness = texture(gNormal, screenUV);
+	vec3 N = OctahedralDecode(normalRoughness.xy);
+	vec3 V = normalize(cameraPosition - position);
 	vec3 emission = texture(gEmission, screenUV).rgb;
 
 	vec3 bounce = bounceLight * BounceShare(position);
 
-	// Lambert's law: a matt surface sends the light it receives out equally in all directions, albedo / pi of it
-	vec3 colour = albedo / PI * (PanelIrradiance(position, N) + bounce) + emission;
+	// The bounced light comes from all around, so only its diffuse part counts: albedo / pi of it (Lambert)
+	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z) + albedo / PI * bounce + emission;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,
 	// so the edge of the built maze (at least 80 m away) is never seen
