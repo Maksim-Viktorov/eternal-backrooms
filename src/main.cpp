@@ -63,15 +63,16 @@ static bool KeyDown(int key) {
 }
 
 // Named viewpoints, so that a screenshot can be taken again from exactly the same place. They are measured in metres
-// from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed.
-// The program starts from "start" unless --pose names another.
+// from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed;
+// the others are chosen in the maze of the default seed, 1. The program starts from "start" unless --pose names another.
 struct Pose {
 	const char *name;
 	float x, z;                  // where the player stands, in metres
 	float yawDegrees, pitchDegrees;
 };
 static const Pose poses[] = {
-	{ "start", 8.4f, 8.4f, -45.0f, 0.0f },    // in the showcase room, looking at its far corner
+	{ "start",    8.4f,  8.4f,  -45.0f, 0.0f },    // in the showcase room, looking at its far corner
+	{ "corridor", 48.0f, 41.25f, 90.0f, 0.0f },    // at the end of a corridor in chunk (1, 1), looking along it
 };
 
 static const Pose *FindPose(const std::string &name) {
