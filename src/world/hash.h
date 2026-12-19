@@ -24,6 +24,7 @@ enum class Purpose : uint64_t {
 	ZoneDarkness = 1, ZoneGrowth, ZoneWater,
 	BorderX, BorderZ,
 	Rooms, Loops, Lights, Pillars,
+	Pattern,    // the patterns of images made in code
 };
 
 // One 64-bit hash of a seed, two coordinates and a purpose.

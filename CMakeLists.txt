@@ -32,6 +32,7 @@ add_executable(backrooms
 	src/app/camera.cpp
 	src/app/player.cpp
 	src/render/shader.cpp
+	src/render/texture.cpp
 	src/world/collision.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
