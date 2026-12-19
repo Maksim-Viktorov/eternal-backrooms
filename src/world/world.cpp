@@ -17,6 +17,18 @@ static bool Nearer(ChunkCoord a, ChunkCoord b, ChunkCoord centre) {
 	return ax * ax + az * az < bx * bx + bz * bz;
 }
 
+// Each zone's colour in the map view
+static glm::vec3 ZoneColour(Zone zone) {
+	switch (zone) {
+	case Zone::YellowRooms: return glm::vec3(1.0f, 0.82f, 0.30f);
+	case Zone::PillarHall: return glm::vec3(0.35f, 0.60f, 1.0f);
+	case Zone::Overgrowth: return glm::vec3(0.35f, 0.90f, 0.35f);
+	case Zone::DarkSector: return glm::vec3(0.62f, 0.30f, 0.90f);
+	case Zone::FloodedTiles: return glm::vec3(0.30f, 0.90f, 0.90f);
+	}
+	return glm::vec3(1.0f);
+}
+
 World::World(uint64_t seed) : seed_(seed) {
 	worker_ = std::thread(&World::work, this);
 }
@@ -181,7 +193,7 @@ void World::wallsNear(glm::vec2 point, float reach, std::vector<Rect> &walls) co
 	}
 }
 
-int World::draw(const glm::mat4 &viewProjection, GLint offsetLocation) const {
+int World::draw(const glm::mat4 &viewProjection, GLint offsetLocation, GLint tintLocation, GLint shadeLocation) const {
 	// The six planes of the view frustum, from the rows of the view-projection matrix (Gribb and Hartmann 2001).
 	// A point p is inside the frustum when dot(plane.xyz, p) + plane.w >= 0 for all six.
 	glm::vec4 row[4];
@@ -204,6 +216,12 @@ int World::draw(const glm::mat4 &viewProjection, GLint offsetLocation) const {
 		if (!visible) continue;
 
 		glUniform3fv(offsetLocation, 1, &lo[0]);
+		if (tintLocation >= 0) {
+			glm::vec3 tint = ZoneColour(chunk.layout.zone);
+			glUniform3fv(tintLocation, 1, &tint[0]);
+		}
+		// In the map view, chunks that are kept only until the player is far enough to free them are dimmed
+		if (shadeLocation >= 0) glUniform1f(shadeLocation, ChunkDistance(chunk.coord, origin_) > keepRadius ? 0.35f : 1.0f);
 		glBindVertexArray(chunk.vertexArray);
 		glDrawElements(GL_TRIANGLES, chunk.indexCount, GL_UNSIGNED_INT, (void *)0);
 		++drawn;

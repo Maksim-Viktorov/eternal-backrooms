@@ -54,8 +54,9 @@ public:
 	void wallsNear(glm::vec2 point, float reach, std::vector<Rect> &walls) const;
 
 	// Draw every chunk whose box is inside the view frustum of viewProjection. Sets the shader's chunkOffset uniform
-	// for each chunk. Returns how many chunks were drawn.
-	int draw(const glm::mat4 &viewProjection, GLint offsetLocation) const;
+	// for each chunk, and for the map view also zoneTint and chunkShade (pass -1 for uniforms the shader lacks).
+	// Returns how many chunks were drawn.
+	int draw(const glm::mat4 &viewProjection, GLint offsetLocation, GLint tintLocation, GLint shadeLocation) const;
 
 	int chunksLoaded() const { return (int)chunks_.size(); }
 	int chunksBuilt() const { return built_; }    // in total, since the start

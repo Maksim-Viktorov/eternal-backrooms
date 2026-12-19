@@ -36,11 +36,13 @@
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
+//   6                   the map view: the maze from above, chunks coloured by zone
 //   Esc                 quit
 //
 // Developer options
 //   --seed n                             build the maze from seed n (1 if not given)
 //   --pose name                          start from a named viewpoint (see poses[] below)
+//   --view map                           start in the map view
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
 
@@ -68,6 +70,9 @@ static bool KeyDown(int key) {
 // Keys that change the world wait for the main loop, which owns it
 static bool teleportPressed = false;
 static bool newSeedPressed = false;
+
+// The map view (key 6): the maze from above
+static bool mapView = false;
 
 // One teleport goes 25,000 chunks east: 1,000,000 m
 static const int64_t teleportChunks = 25000;
@@ -137,11 +142,12 @@ int main(int argc, char **argv)
 				return 1;
 			}
 		}
+		else if (arg == "--view" && i + 1 < argc && std::string(argv[i + 1]) == "map") { mapView = true; ++i; }
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--screenshot file.png [--frames n]]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view map] [--screenshot file.png [--frames n]]" << std::endl;
 			return 1;
 		}
 	}
@@ -180,7 +186,7 @@ int main(int argc, char **argv)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          N noclip, T teleport, G new maze, Tab release or capture the mouse, Esc quit" << std::endl;
+		             "          N noclip, T teleport, G new maze, 6 map, Tab release or capture the mouse, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -204,6 +210,10 @@ int main(int argc, char **argv)
 	GLint materialsID = glGetUniformLocation(programID, "materials");
 	GLint cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
 	GLint timeID = glGetUniformLocation(programID, "time");
+	GLint mapViewID = glGetUniformLocation(programID, "mapView");
+	GLint zoneTintID = glGetUniformLocation(programID, "zoneTint");
+	GLint chunkShadeID = glGetUniformLocation(programID, "chunkShade");
+	GLint playerPositionID = glGetUniformLocation(programID, "playerPosition");
 
 	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
 	const int textureSize = 1024;
@@ -341,16 +351,30 @@ int main(int argc, char **argv)
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 		float aspect = (float)width / height;
-		glm::mat4 vp = camera.projectionMatrix(aspect) * camera.viewMatrix();
+		glm::mat4 vp;
+		if (mapView)
+		{
+			// Straight down from 100 m above the player, without perspective, north (-z) at the top:
+			// 280 m from top to bottom, so all 7 x 7 chunks that can be loaded fit in
+			glm::vec3 above = camera.position + glm::vec3(0.0f, 100.0f, 0.0f);
+			glm::mat4 view = glm::lookAt(above, camera.position, glm::vec3(0.0f, 0.0f, -1.0f));
+			vp = glm::ortho(-140.0f * aspect, 140.0f * aspect, -140.0f, 140.0f, 1.0f, 200.0f) * view;
+		}
+		else
+		{
+			vp = camera.projectionMatrix(aspect) * camera.viewMatrix();
+		}
 
 		glUseProgram(programID);
 		glUniformMatrix4fv(viewProjectionID, 1, GL_FALSE, &vp[0][0]);
 		glUniform3fv(cameraPositionID, 1, &camera.position[0]);
 		glUniform1f(timeID, simulatedTime);
+		glUniform1i(mapViewID, mapView ? 1 : 0);
+		glUniform3fv(playerPositionID, 1, &player.position[0]);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D_ARRAY, materials);
 		glUniform1i(materialsID, 0);
-		world->draw(vp, chunkOffsetID);
+		world->draw(vp, chunkOffsetID, mapView ? zoneTintID : -1, mapView ? chunkShadeID : -1);
 
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
@@ -401,6 +425,7 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
 	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
 	if (key == GLFW_KEY_G && action == GLFW_PRESS) newSeedPressed = true;
+	if (key == GLFW_KEY_6 && action == GLFW_PRESS) mapView = !mapView;
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);
