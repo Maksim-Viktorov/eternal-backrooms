@@ -6,8 +6,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
 
-#include <render/shader.h>
-#include <render/texture.h>
+#include <render/renderer.h>
 #include <app/camera.h>
 #include <app/player.h>
 #include <world/world.h>
@@ -216,35 +215,8 @@ int main(int argc, char **argv)
 		return -1;
 	}
 
-	glEnable(GL_DEPTH_TEST);
-	glEnable(GL_CULL_FACE);
-
-	GLuint programID = LoadShadersFromFile(PROJECT_DIR "/shaders/world.vert", PROJECT_DIR "/shaders/world.frag");
-	if (programID == 0)
-	{
-		std::cerr << "Failed to load shaders." << std::endl;
-	}
-	GLint viewProjectionID = glGetUniformLocation(programID, "viewProjection");
-	GLint chunkOffsetID = glGetUniformLocation(programID, "chunkOffset");
-	GLint materialsID = glGetUniformLocation(programID, "materials");
-	GLint cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
-	GLint timeID = glGetUniformLocation(programID, "time");
-	GLint mapViewID = glGetUniformLocation(programID, "mapView");
-	GLint zoneTintID = glGetUniformLocation(programID, "zoneTint");
-	GLint chunkShadeID = glGetUniformLocation(programID, "chunkShade");
-	GLint playerPositionID = glGetUniformLocation(programID, "playerPosition");
-
-	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
-	const int textureSize = 1024;
-	std::vector<Image> layers(materialCount);
-	layers[Wallpaper] = MakeWallpaper(textureSize);
-	layers[Carpet] = LoadImage(PROJECT_DIR "/assets/textures/carpet.jpg", textureSize);
-	layers[CeilingTiles] = LoadImage(PROJECT_DIR "/assets/textures/ceiling_tiles.jpg", textureSize);
-	layers[PanelDiffuser] = MakePanel(textureSize);
-	layers[Concrete] = LoadImage(PROJECT_DIR "/assets/textures/concrete.jpg", textureSize);
-	layers[PoolTiles] = MakePoolTiles(textureSize);
-	GLuint materials = CreateTextureArray(layers);
-	layers.clear();
+	// The renderer: shaders, materials and render targets
+	std::unique_ptr<Renderer> renderer(new Renderer());
 
 	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
 	std::unique_ptr<World> world(new World(seed));
@@ -386,37 +358,9 @@ int main(int argc, char **argv)
 		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
 		player.update(input, camera, deltaTime, nearbyWalls);
 
-		// Draw the maze, into the window (or the screenshot's FBO)
-		glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
-		glViewport(0, 0, width, height);
-		glClearColor(0.513f, 0.470f, 0.326f, 1.0f);    // the haze of world.frag, gamma-encoded as the shader's output is
-		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-		float aspect = (float)width / height;
-		glm::mat4 vp;
-		if (mapView)
-		{
-			// Straight down from 100 m above the player, without perspective, north (-z) at the top:
-			// 280 m from top to bottom, so all 7 x 7 chunks that can be loaded fit in
-			glm::vec3 above = camera.position + glm::vec3(0.0f, 100.0f, 0.0f);
-			glm::mat4 view = glm::lookAt(above, camera.position, glm::vec3(0.0f, 0.0f, -1.0f));
-			vp = glm::ortho(-140.0f * aspect, 140.0f * aspect, -140.0f, 140.0f, 1.0f, 200.0f) * view;
-		}
-		else
-		{
-			vp = camera.projectionMatrix(aspect) * camera.viewMatrix();
-		}
-
-		glUseProgram(programID);
-		glUniformMatrix4fv(viewProjectionID, 1, GL_FALSE, &vp[0][0]);
-		glUniform3fv(cameraPositionID, 1, &camera.position[0]);
-		glUniform1f(timeID, simulatedTime);
-		glUniform1i(mapViewID, mapView ? 1 : 0);
-		glUniform3fv(playerPositionID, 1, &player.position[0]);
-		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D_ARRAY, materials);
-		glUniform1i(materialsID, 0);
-		world->draw(vp, chunkOffsetID, mapView ? zoneTintID : -1, mapView ? chunkShadeID : -1);
+		// Draw the maze, into the window (or the hidden window's FBO)
+		if (mapView) renderer->renderMap(*world, camera, sceneFBO, width, height);
+		else renderer->render(*world, camera, simulatedTime, sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
@@ -469,13 +413,12 @@ int main(int argc, char **argv)
 	} // Check if the ESC key was pressed or the window was closed
 	while (!glfwWindowShouldClose(window));
 
-	// Clean up: the maze first, while its GPU buffers can still be freed
+	// Clean up: the maze and the renderer first, while their GPU objects can still be freed
 	world.reset();
-	glDeleteTextures(1, &materials);
+	renderer.reset();
 	glDeleteFramebuffers(1, &sceneFBO);    // deleting 0 does nothing, so this is fine without a screenshot
 	glDeleteRenderbuffers(1, &sceneColorBuffer);
 	glDeleteRenderbuffers(1, &sceneDepthBuffer);
-	glDeleteProgram(programID);
 
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();

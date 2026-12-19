@@ -1,0 +1,200 @@
+#include <render/renderer.h>
+
+#include <render/shader.h>
+#include <render/texture.h>
+#include <world/world.h>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+// How bright the picture is made before tone mapping
+static const float exposure = 1.0f;
+
+static GLuint LoadProgram(const char *vertexFile, const char *fragmentFile) {
+	std::string folder = PROJECT_DIR "/shaders/";
+	return LoadShadersFromFile((folder + vertexFile).c_str(), (folder + fragmentFile).c_str());
+}
+
+// Tell a program which texture unit each of its samplers reads
+static void SetSamplers(GLuint program, const std::vector<const char *> &names) {
+	glUseProgram(program);
+	for (size_t unit = 0; unit < names.size(); ++unit) glUniform1i(glGetUniformLocation(program, names[unit]), (GLint)unit);
+}
+
+static void BindTexture(int unit, GLenum target, GLuint texture) {
+	glActiveTexture(GL_TEXTURE0 + unit);
+	glBindTexture(target, texture);
+}
+
+// A texture to draw into, one texel per pixel, read back without filtering
+static GLuint CreateTarget(GLenum internalFormat, GLenum format, GLenum type, int width, int height) {
+	GLuint texture;
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_2D, texture);
+	glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, NULL);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	return texture;
+}
+
+static void CheckComplete(const char *name) {
+	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+		std::cerr << "The " << name << " frame buffer is not complete." << std::endl;
+	}
+}
+
+Renderer::Renderer() {
+	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
+	const int textureSize = 1024;
+	std::vector<Image> layers(materialCount);
+	layers[Wallpaper] = MakeWallpaper(textureSize);
+	layers[Carpet] = LoadImage(PROJECT_DIR "/assets/textures/carpet.jpg", textureSize);
+	layers[CeilingTiles] = LoadImage(PROJECT_DIR "/assets/textures/ceiling_tiles.jpg", textureSize);
+	layers[PanelDiffuser] = MakePanel(textureSize);
+	layers[Concrete] = LoadImage(PROJECT_DIR "/assets/textures/concrete.jpg", textureSize);
+	layers[PoolTiles] = MakePoolTiles(textureSize);
+	materials_ = CreateTextureArray(layers);
+
+	gBufferProgram_.id = LoadProgram("gbuffer.vert", "gbuffer.frag");
+	gBufferProgram_.viewProjection = glGetUniformLocation(gBufferProgram_.id, "viewProjection");
+	gBufferProgram_.chunkOffset = glGetUniformLocation(gBufferProgram_.id, "chunkOffset");
+	gBufferProgram_.time = glGetUniformLocation(gBufferProgram_.id, "time");
+	SetSamplers(gBufferProgram_.id, { "materials" });
+
+	lightingProgram_.id = LoadProgram("fullscreen.vert", "lighting.frag");
+	lightingProgram_.inverseViewProjection = glGetUniformLocation(lightingProgram_.id, "inverseViewProjection");
+	lightingProgram_.cameraPosition = glGetUniformLocation(lightingProgram_.id, "cameraPosition");
+	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth" });
+
+	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
+	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
+	SetSamplers(toneMapProgram_.id, { "hdr" });
+
+	mapProgram_.id = LoadProgram("map.vert", "map.frag");
+	mapProgram_.viewProjection = glGetUniformLocation(mapProgram_.id, "viewProjection");
+	mapProgram_.chunkOffset = glGetUniformLocation(mapProgram_.id, "chunkOffset");
+	mapProgram_.zoneTint = glGetUniformLocation(mapProgram_.id, "zoneTint");
+	mapProgram_.chunkShade = glGetUniformLocation(mapProgram_.id, "chunkShade");
+	mapProgram_.playerPosition = glGetUniformLocation(mapProgram_.id, "playerPosition");
+	SetSamplers(mapProgram_.id, { "materials" });
+
+	glGenVertexArrays(1, &emptyVertexArray_);
+	glUseProgram(0);
+}
+
+Renderer::~Renderer() {
+	freeTargets();
+	glDeleteVertexArrays(1, &emptyVertexArray_);
+	glDeleteTextures(1, &materials_);
+	glDeleteProgram(gBufferProgram_.id);
+	glDeleteProgram(lightingProgram_.id);
+	glDeleteProgram(toneMapProgram_.id);
+	glDeleteProgram(mapProgram_.id);
+}
+
+void Renderer::freeTargets() {
+	glDeleteFramebuffers(1, &gBuffer_);
+	glDeleteFramebuffers(1, &hdrBuffer_);
+	const GLuint textures[] = { gAlbedo_, gNormal_, gEmission_, gDepth_, hdrColour_ };
+	glDeleteTextures(5, textures);
+	gBuffer_ = hdrBuffer_ = gAlbedo_ = gNormal_ = gEmission_ = gDepth_ = hdrColour_ = 0;
+}
+
+void Renderer::resize(int width, int height) {
+	freeTargets();
+	width_ = width;
+	height_ = height;
+
+	// Albedo in sRGB keeps its precision in the darks; normals and emitted light need more than 8 bits
+	gAlbedo_ = CreateTarget(GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE, width, height);
+	gNormal_ = CreateTarget(GL_RGBA16F, GL_RGBA, GL_FLOAT, width, height);
+	gEmission_ = CreateTarget(GL_RGBA16F, GL_RGBA, GL_FLOAT, width, height);
+	gDepth_ = CreateTarget(GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, width, height);
+	glGenFramebuffers(1, &gBuffer_);
+	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer_);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gAlbedo_, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, gNormal_, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, gEmission_, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, gDepth_, 0);
+	const GLenum buffers[3] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 };
+	glDrawBuffers(3, buffers);
+	CheckComplete("G-buffer");
+
+	hdrColour_ = CreateTarget(GL_RGBA16F, GL_RGBA, GL_FLOAT, width, height);
+	glGenFramebuffers(1, &hdrBuffer_);
+	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColour_, 0);
+	CheckComplete("HDR");
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void Renderer::render(const World &world, const Camera &camera, float time, GLuint target, int width, int height) {
+	if (width != width_ || height != height_) resize(width, height);
+	const glm::mat4 viewProjection = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
+
+	// 1. The G-buffer
+	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer_);
+	glViewport(0, 0, width, height);
+	glEnable(GL_DEPTH_TEST);
+	glEnable(GL_CULL_FACE);
+	glEnable(GL_FRAMEBUFFER_SRGB);    // the albedo target is sRGB: colours written to it are encoded, and decoded when read
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glUseProgram(gBufferProgram_.id);
+	glUniformMatrix4fv(gBufferProgram_.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
+	glUniform1f(gBufferProgram_.time, time);
+	BindTexture(0, GL_TEXTURE_2D_ARRAY, materials_);
+	world.draw(viewProjection, gBufferProgram_.chunkOffset, -1, -1);
+	glDisable(GL_FRAMEBUFFER_SRGB);
+
+	// 2. Lighting: one triangle over the whole screen, into the HDR target
+	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
+	glDisable(GL_DEPTH_TEST);
+	glUseProgram(lightingProgram_.id);
+	const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
+	glUniformMatrix4fv(lightingProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
+	glUniform3fv(lightingProgram_.cameraPosition, 1, &camera.position[0]);
+	BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
+	BindTexture(1, GL_TEXTURE_2D, gNormal_);
+	BindTexture(2, GL_TEXTURE_2D, gEmission_);
+	BindTexture(3, GL_TEXTURE_2D, gDepth_);
+	glBindVertexArray(emptyVertexArray_);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+
+	// 3. Tone mapping, into the target
+	glBindFramebuffer(GL_FRAMEBUFFER, target);
+	glUseProgram(toneMapProgram_.id);
+	glUniform1f(toneMapProgram_.exposure, exposure);
+	BindTexture(0, GL_TEXTURE_2D, hdrColour_);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+
+	glBindVertexArray(0);
+	glEnable(GL_DEPTH_TEST);
+}
+
+void Renderer::renderMap(const World &world, const Camera &camera, GLuint target, int width, int height) {
+	glBindFramebuffer(GL_FRAMEBUFFER, target);
+	glViewport(0, 0, width, height);
+	glEnable(GL_DEPTH_TEST);
+	glEnable(GL_CULL_FACE);
+	glClearColor(0.513f, 0.470f, 0.326f, 1.0f);    // the haze of the lit view, gamma-encoded
+	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+	// Straight down from 100 m above the player, without perspective, north (-z) at the top:
+	// 280 m from top to bottom, so all 7 x 7 chunks that can be loaded fit in
+	const float aspect = (float)width / height;
+	const glm::vec3 above = camera.position + glm::vec3(0.0f, 100.0f, 0.0f);
+	const glm::mat4 view = glm::lookAt(above, camera.position, glm::vec3(0.0f, 0.0f, -1.0f));
+	const glm::mat4 viewProjection = glm::ortho(-140.0f * aspect, 140.0f * aspect, -140.0f, 140.0f, 1.0f, 200.0f) * view;
+
+	glUseProgram(mapProgram_.id);
+	glUniformMatrix4fv(mapProgram_.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
+	glUniform3fv(mapProgram_.playerPosition, 1, &camera.position[0]);
+	BindTexture(0, GL_TEXTURE_2D_ARRAY, materials_);
+	world.draw(viewProjection, mapProgram_.chunkOffset, mapProgram_.zoneTint, mapProgram_.chunkShade);
+}

@@ -1,0 +1,60 @@
+#pragma once
+
+#include <app/camera.h>
+
+#include <glad/gl.h>
+#include <glm/glm.hpp>
+
+class World;
+
+// Draws the maze in passes (deferred shading):
+//   1. G-buffer: every visible chunk is drawn once, and each pixel records what its surface is:
+//      albedo, normal, roughness, the light it gives off, and depth
+//   2. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
+//      so the cost of lighting does not multiply with the number of objects drawn
+//   3. tone mapping: from HDR to the screen's 0..1, with gamma
+// The map view is drawn in a single pass instead, straight into the target.
+class Renderer {
+public:
+	Renderer();     // needs an OpenGL context: loads the shaders and the materials
+	~Renderer();
+	Renderer(const Renderer &) = delete;
+	Renderer &operator=(const Renderer &) = delete;
+
+	// Draw a frame into the frame buffer `target` (0 for the window), width x height pixels.
+	// time is in seconds of game time, for the flickering panels.
+	void render(const World &world, const Camera &camera, float time, GLuint target, int width, int height);
+
+	// The map view: the maze from above, each chunk coloured by its zone, and the player as a red dot
+	void renderMap(const World &world, const Camera &camera, GLuint target, int width, int height);
+
+private:
+	void resize(int width, int height);    // (re)creates the render targets
+	void freeTargets();
+
+	int width_ = 0, height_ = 0;
+	GLuint materials_ = 0;                  // texture array, one layer per material
+	GLuint emptyVertexArray_ = 0;           // full-screen passes make their triangle from gl_VertexID alone
+
+	// The G-buffer: three colour targets and depth
+	GLuint gBuffer_ = 0, gAlbedo_ = 0, gNormal_ = 0, gEmission_ = 0, gDepth_ = 0;
+	// The lit picture, in HDR
+	GLuint hdrBuffer_ = 0, hdrColour_ = 0;
+
+	struct {
+		GLuint id = 0;
+		GLint viewProjection, chunkOffset, time;
+	} gBufferProgram_;
+	struct {
+		GLuint id = 0;
+		GLint inverseViewProjection, cameraPosition;
+	} lightingProgram_;
+	struct {
+		GLuint id = 0;
+		GLint exposure;
+	} toneMapProgram_;
+	struct {
+		GLuint id = 0;
+		GLint viewProjection, chunkOffset, zoneTint, chunkShade, playerPosition;
+	} mapProgram_;
+};
