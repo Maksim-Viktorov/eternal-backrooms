@@ -3,17 +3,15 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
-#define STB_IMAGE_IMPLEMENTATION
-#include <stb/stb_image.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
 
 #include <render/shader.h>
+#include <app/player.h>
 
 #include <vector>
 #include <cstdlib>
 #include <iostream>
-#include <fstream>
 #include <sstream>
 #include <iomanip>
 #include <string>
@@ -22,19 +20,14 @@
 
 // Eternal Backrooms
 //
-// The project starts from the Lab 3 scene below, to check that the lab code builds and runs here.
-//
-// Lab 3, part B: a small town square at night, lit by one lamp, with shadows.
-//
-// Most of the geometry is made in code: textured box buildings, a round tower (a cylinder)
-// and a ball (a sphere) on a plinth. One 3D model, Spot the cow, is loaded from an OBJ file.
-// The lighting and the shadow mapping work the same way as in lab3_cornellbox.cpp.
+// For now: a hand-built test room, to try the camera and the collision before the maze exists.
+// It grew from the Lab 3 town square: the meshes, the checkerboard textures, the light with its
+// shadow map and the shaders work as they did there, but everything is now in metres.
 //
 // Controls
 //   Arrow keys  orbit the camera (left / right, up / down)
 //   W / S       zoom in / out
-//   Space       stop / start the lamp moving around the square
-//   R           reset the camera and the lamp
+//   R           reset the camera
 //   Esc         quit
 //
 // Developer option
@@ -47,55 +40,29 @@ static int windowHeight = 720;
 
 static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode);
 
-// Camera: it sits on a sphere around lookat, like in Lab 2
-static glm::vec3 lookat(0.0f, 60.0f, 0.0f);
+// Camera: it sits on a sphere around lookat, like in Lab 2, and looks down into the room.
+// The ceiling faces down, so from above it is not drawn.
+static glm::vec3 lookat(-0.5f, 0.0f, 0.0f);
 static glm::vec3 up(0.0f, 1.0f, 0.0f);
 static float viewAzimuth = 1.2f;        // angle around the vertical axis, in radians
-static float viewPolar = 0.45f;         // angle above the ground, in radians
-static float viewDistance = 950.0f;
+static float viewPolar = 1.0f;          // angle above the floor, in radians
+static float viewDistance = 14.0f;
 static float FoV = 45.0f;
-static float zNear = 10.0f;
-static float zFar = 3000.0f;
+static float zNear = 0.1f;
+static float zFar = 100.0f;
 
-// Lamp: a point light that circles above the square
-static glm::vec3 lightIntensity(6.0e5f, 4.5e5f, 3.0e5f);   // warm white: more red than blue
-static float lampHeight = 350.0f;
-static float lampRadius = 150.0f;
-static float lampAngle = 0.5f;
-static bool lampMoving = true;
+// The light: one point light just under the ceiling of the main room, warm like a fluorescent panel
+static glm::vec3 lightPosition(-0.5f, 2.45f, 0.8f);
+static glm::vec3 lightIntensity(18.0f, 16.0f, 11.0f);
 
-// Shadow mapping: a light camera at the lamp, looking straight down, as in part A
+// Shadow mapping: a light camera at the light, looking straight down, as in Lab 3.
+// Its field of view is wider than Lab 3's 120 degrees, so that the shadow map covers the whole room.
 static glm::vec3 lightUp(0.0f, 0.0f, 1.0f);
 static int shadowMapWidth = 0;
 static int shadowMapHeight = 0;
-static float depthFoV = 120.0f;
-static float depthNear = 50.0f;
-static float depthFar = 1000.0f;
-
-// Same loader as in Lab 2: an image file -> an OpenGL texture that repeats (GL_REPEAT)
-static GLuint LoadTextureTileBox(const char *texture_file_path) {
-	int w, h, channels;
-	uint8_t* img = stbi_load(texture_file_path, &w, &h, &channels, 3);
-	GLuint texture;
-	glGenTextures(1, &texture);
-	glBindTexture(GL_TEXTURE_2D, texture);
-
-	// To tile textures on a box, we set wrapping to repeat
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-
-	if (img) {
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, img);
-		glGenerateMipmap(GL_TEXTURE_2D);
-	} else {
-		std::cout << "Failed to load texture " << texture_file_path << std::endl;
-	}
-	stbi_image_free(img);
-
-	return texture;
-}
+static float depthFoV = 150.0f;
+static float depthNear = 0.1f;
+static float depthFar = 15.0f;
 
 // A checkerboard texture made in code: squares x squares tiles in two colours
 static GLuint CreateCheckerTexture(glm::vec3 colorA, glm::vec3 colorB, int squares) {
@@ -209,180 +176,50 @@ struct Mesh {
 	}
 };
 
-// The ground: one big square at y = 0, facing up, with the texture repeated
-static Mesh MakeGround(float size, float repeats, GLuint texture) {
+// The test room: 10 m x 8 m inside and 2.7 m high, the height of the maze's ceiling.
+// A 12 cm wall with a 1 m doorway splits it into a main room and a side room,
+// and a square pillar stands in the main room.
+// One list of wall rectangles both draws the walls and, from the next step on, stops the player.
+static const float ceilingHeight = 2.7f;
+
+static std::vector<Rect> TestRoomWalls() {
+	return {
+		{ { -5.2f, -4.2f }, { -5.0f,  4.2f } },    // outer walls, 20 cm thick: west
+		{ {  5.0f, -4.2f }, {  5.2f,  4.2f } },    // east
+		{ { -5.0f, -4.2f }, {  5.0f, -4.0f } },    // north
+		{ { -5.0f,  4.0f }, {  5.0f,  4.2f } },    // south
+		{ { 1.44f, -4.0f }, { 1.56f,  1.5f } },    // the thin inner wall, with a doorway from z = 1.5 to 2.5
+		{ { 1.44f,  2.5f }, { 1.56f,  4.0f } },
+		{ { -2.3f, -1.3f }, { -1.7f, -0.7f } },    // a 0.6 m square pillar
+	};
+}
+
+// A wall or pillar: a box standing on the rectangle r, as high as the ceiling.
+// The four sides face outwards, and so does the top (seen only from above the ceiling).
+// The texture repeats every `tile` metres, so all walls share one scale whatever their size.
+static Mesh MakeBlock(const Rect &r, float height, float tile, GLuint texture) {
 	Mesh m;
 	m.texture = texture;
-	float h = size / 2.0f;
-	m.addQuad(glm::vec3(-h, 0, h), glm::vec3(h, 0, h), glm::vec3(h, 0, -h), glm::vec3(-h, 0, -h), glm::vec2(repeats, repeats));
+	float x0 = r.min.x, x1 = r.max.x, z0 = r.min.y, z1 = r.max.y;
+	glm::vec2 uvAlongX((x1 - x0) / tile, height / tile);
+	glm::vec2 uvAlongZ((z1 - z0) / tile, height / tile);
+	m.addQuad(glm::vec3(x0, 0, z1), glm::vec3(x1, 0, z1), glm::vec3(x1, height, z1), glm::vec3(x0, height, z1), uvAlongX);   // front (+z)
+	m.addQuad(glm::vec3(x1, 0, z1), glm::vec3(x1, 0, z0), glm::vec3(x1, height, z0), glm::vec3(x1, height, z1), uvAlongZ);   // right (+x)
+	m.addQuad(glm::vec3(x1, 0, z0), glm::vec3(x0, 0, z0), glm::vec3(x0, height, z0), glm::vec3(x1, height, z0), uvAlongX);   // back (-z)
+	m.addQuad(glm::vec3(x0, 0, z0), glm::vec3(x0, 0, z1), glm::vec3(x0, height, z1), glm::vec3(x0, height, z0), uvAlongZ);   // left (-x)
+	m.addQuad(glm::vec3(x0, height, z1), glm::vec3(x1, height, z1), glm::vec3(x1, height, z0), glm::vec3(x0, height, z0),
+		glm::vec2((x1 - x0) / tile, (z1 - z0) / tile));                                                                     // top
 	return m;
 }
 
-// A box standing on the ground: 4 textured sides and a roof, turned by angle (radians) around the vertical axis.
-// No bottom face, because nobody can see it.
-static Mesh MakeBox(glm::vec3 base, glm::vec3 size, float angle, GLuint texture) {
+// A floor (facing up) or a ceiling (facing down) over the rectangle r, at height y
+static Mesh MakeFloorOrCeiling(const Rect &r, float y, bool facingUp, float tile, GLuint texture) {
 	Mesh m;
 	m.texture = texture;
-
-	// Corner positions: turn around Y, then move to base
-	float hx = size.x / 2.0f, hz = size.z / 2.0f, h = size.y;
-	glm::mat4 toWorld = glm::rotate(glm::translate(glm::mat4(1.0f), base), angle, glm::vec3(0, 1, 0));
-	auto corner = [&](float x, float y, float z) { return glm::vec3(toWorld * glm::vec4(x, y, z, 1.0f)); };
-
-	// One copy of the image across each side, repeated upwards so that the windows keep their shape
-	glm::vec2 uvFront(1.0f, h / size.x);
-	glm::vec2 uvSide(1.0f, h / size.z);
-
-	m.addQuad(corner(-hx, 0,  hz), corner( hx, 0,  hz), corner( hx, h,  hz), corner(-hx, h,  hz), uvFront);   // front (+Z)
-	m.addQuad(corner( hx, 0,  hz), corner( hx, 0, -hz), corner( hx, h, -hz), corner( hx, h,  hz), uvSide);    // right (+X)
-	m.addQuad(corner( hx, 0, -hz), corner(-hx, 0, -hz), corner(-hx, h, -hz), corner( hx, h, -hz), uvFront);   // back (-Z)
-	m.addQuad(corner(-hx, 0, -hz), corner(-hx, 0,  hz), corner(-hx, h,  hz), corner(-hx, h, -hz), uvSide);    // left (-X)
-	m.addQuad(corner(-hx, h,  hz), corner( hx, h,  hz), corner( hx, h, -hz), corner(-hx, h, -hz), glm::vec2(0.0f));   // roof: one texel, so one flat colour
-	return m;
-}
-
-// A round tower: a cylinder standing on the ground, with a flat roof.
-// The side has one normal per vertex, pointing straight out from the axis, so the lighting is smooth.
-static Mesh MakeCylinder(glm::vec3 base, float radius, float height, int segments, float uRepeat, GLuint texture) {
-	Mesh m;
-	m.texture = texture;
-
-	// The texture repeats uRepeat times around, and upwards as often as keeps its shape
-	float vMax = height / (2.0f * (float)M_PI * radius / uRepeat);
-
-	// Side: a ring of vertices at the bottom and one at the top.
-	// The angle goes clockwise seen from above (z = -sin), so each quad is counter-clockwise seen from outside.
-	// The first and last columns are at the same place but get different u (0 and uRepeat),
-	// so the texture wraps around without a jump.
-	GLuint first = (GLuint)m.positions.size();
-	for (int i = 0; i <= segments; ++i) {
-		float theta = 2.0f * (float)M_PI * i / segments;
-		glm::vec3 n(cos(theta), 0.0f, -sin(theta));
-		float u = uRepeat * i / segments;
-		m.addVertex(base + radius * n, n, glm::vec2(u, vMax));                                // bottom
-		m.addVertex(base + radius * n + glm::vec3(0, height, 0), n, glm::vec2(u, 0.0f));      // top
-	}
-	for (int i = 0; i < segments; ++i) {
-		GLuint b0 = first + 2 * i, t0 = b0 + 1, b1 = b0 + 2, t1 = b0 + 3;
-		m.indices.insert(m.indices.end(), { b0, b1, t1, b0, t1, t0 });
-	}
-
-	// Roof: a fan of triangles around the centre, facing up, in one flat colour
-	glm::vec3 roofNormal(0, 1, 0);
-	GLuint centre = m.addVertex(base + glm::vec3(0, height, 0), roofNormal, glm::vec2(0.0f));
-	GLuint ring = (GLuint)m.positions.size();
-	for (int i = 0; i <= segments; ++i) {
-		float theta = 2.0f * (float)M_PI * i / segments;
-		m.addVertex(base + glm::vec3(radius * cos(theta), height, -radius * sin(theta)), roofNormal, glm::vec2(0.0f));
-	}
-	for (int i = 0; i < segments; ++i) {
-		m.indices.insert(m.indices.end(), { centre, ring + i, ring + i + 1 });
-	}
-	return m;
-}
-
-// A sphere made of rings (latitude) and segments (longitude).
-// On a sphere, the normal at a point is simply the direction from the centre to that point.
-static Mesh MakeSphere(glm::vec3 centre, float radius, int rings, int segments, GLuint texture) {
-	Mesh m;
-	m.texture = texture;
-	for (int j = 0; j <= rings; ++j) {
-		float phi = (float)M_PI * j / rings;                    // 0 at the top, pi at the bottom
-		for (int i = 0; i <= segments; ++i) {
-			float theta = 2.0f * (float)M_PI * i / segments;    // around, clockwise seen from above, as for the cylinder
-			glm::vec3 n(sin(phi) * cos(theta), cos(phi), -sin(phi) * sin(theta));
-			m.addVertex(centre + radius * n, n, glm::vec2((float)i / segments, (float)j / rings));
-		}
-	}
-	// Row j + 1 is below row j, so each quad is: bottom-left, bottom-right, top-right, top-left
-	for (int j = 0; j < rings; ++j) {
-		for (int i = 0; i < segments; ++i) {
-			GLuint top0 = j * (segments + 1) + i, top1 = top0 + 1;
-			GLuint bottom0 = top0 + (segments + 1), bottom1 = bottom0 + 1;
-			m.indices.insert(m.indices.end(), { bottom0, bottom1, top1, bottom0, top1, top0 });
-		}
-	}
-	return m;
-}
-
-// A 3D model from an OBJ file, with one texture.
-// It is scaled to the given height, turned by angle (radians) around the vertical axis,
-// and moved so that it stands on the ground at base. Like the shapes above, its vertices
-// end up in world coordinates, so the shadow pass can draw it unchanged.
-static Mesh LoadOBJ(const char *path, glm::vec3 base, float height, float angle, GLuint texture) {
-	Mesh m;
-	m.texture = texture;
-
-	// Read the positions (v), texture coordinates (vt) and faces (f).
-	// A face corner is written "p/t", "p", "p//n" or "p/t/n": indices into the v and vt lists, counted from 1.
-	// Only p and t are kept: the normals are computed below.
-	std::vector<glm::vec3> filePositions;
-	std::vector<glm::vec2> fileUVs;
-	std::vector<glm::ivec2> corners;    // (p, t) of each triangle corner, 3 per triangle; 0 means "not given"
-	std::ifstream file(path);
-	std::string line;
-	while (std::getline(file, line)) {
-		std::istringstream in(line);
-		std::string type;
-		in >> type;
-		if (type == "v") {
-			glm::vec3 p;
-			in >> p.x >> p.y >> p.z;
-			filePositions.push_back(p);
-		} else if (type == "vt") {
-			glm::vec2 t;
-			in >> t.x >> t.y;
-			fileUVs.push_back(t);
-		} else if (type == "f") {
-			std::vector<glm::ivec2> face;
-			std::string corner, part;
-			while (in >> corner) {
-				glm::ivec2 c(0);
-				std::istringstream parts(corner);
-				for (int k = 0; k < 2 && std::getline(parts, part, '/'); ++k)
-					if (!part.empty()) c[k] = std::stoi(part);
-				face.push_back(c);
-			}
-			// A face with more than 3 corners becomes a fan of triangles around its first corner
-			for (size_t i = 1; i + 1 < face.size(); ++i)
-				corners.insert(corners.end(), { face[0], face[i], face[i + 1] });
-		}
-	}
-	if (filePositions.empty()) {
-		std::cout << "Failed to load model " << path << std::endl;
-		return m;
-	}
-
-	// File coordinates -> world coordinates, read from right to left: put the lowest point at y = 0
-	// and the middle on the vertical axis, scale to the wanted height, turn, and move to base
-	glm::vec3 lo = filePositions[0], hi = filePositions[0];
-	for (const glm::vec3 &p : filePositions) {
-		lo = glm::min(lo, p);
-		hi = glm::max(hi, p);
-	}
-	glm::mat4 toWorld = glm::translate(glm::mat4(1.0f), base)
-		* glm::rotate(glm::mat4(1.0f), angle, glm::vec3(0, 1, 0))
-		* glm::scale(glm::mat4(1.0f), glm::vec3(height / (hi.y - lo.y)))
-		* glm::translate(glm::mat4(1.0f), -glm::vec3((lo.x + hi.x) / 2.0f, lo.y, (lo.z + hi.z) / 2.0f));
-	std::vector<glm::vec3> positions;
-	for (const glm::vec3 &p : filePositions) positions.push_back(glm::vec3(toWorld * glm::vec4(p, 1.0f)));
-
-	// Smooth normals, one per position: the sum of the normals of the triangles around it, then normalised.
-	// The corners of each triangle go counter-clockwise as seen from outside, so the cross product points out.
-	// It is longer for bigger triangles, so they count more.
-	std::vector<glm::vec3> normals(positions.size(), glm::vec3(0.0f));
-	for (size_t i = 0; i < corners.size(); i += 3) {
-		glm::vec3 a = positions[corners[i].x - 1], b = positions[corners[i + 1].x - 1], c = positions[corners[i + 2].x - 1];
-		glm::vec3 n = glm::cross(b - a, c - a);
-		for (int k = 0; k < 3; ++k) normals[corners[i + k].x - 1] += n;
-	}
-
-	// One vertex per triangle corner. OBJ puts v = 0 at the bottom of the image,
-	// but stb_image gives the top row first (see addQuad), so v is flipped.
-	for (const glm::ivec2 &c : corners) {
-		glm::vec2 uv = c.y > 0 ? glm::vec2(fileUVs[c.y - 1].x, 1.0f - fileUVs[c.y - 1].y) : glm::vec2(0.0f);
-		m.indices.push_back(m.addVertex(positions[c.x - 1], glm::normalize(normals[c.x - 1]), uv));
-	}
+	glm::vec2 uv((r.max.x - r.min.x) / tile, (r.max.y - r.min.y) / tile);
+	glm::vec3 a(r.min.x, y, r.max.y), b(r.max.x, y, r.max.y), c(r.max.x, y, r.min.y), d(r.min.x, y, r.min.y);
+	if (facingUp) m.addQuad(a, b, c, d, uv);
+	else m.addQuad(d, c, b, a, uv);    // the other way round, so the normal points down
 	return m;
 }
 
@@ -480,25 +317,19 @@ int main(int argc, char **argv)
 	GLuint textureSamplerID = glGetUniformLocation(programID, "textureSampler");
 	GLuint depthMatrixID = glGetUniformLocation(depthProgramID, "lightSpaceMatrix");
 
-	// Textures: four facades from Lab 2, two checkerboards made in code, and the texture of the Spot model
-	GLuint facade0 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade0.jpg");
-	GLuint facade1 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade1.jpg");
-	GLuint facade3 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade3.jpg");
-	GLuint facade4 = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/facade4.jpg");
-	GLuint paving = CreateCheckerTexture(glm::vec3(0.60f, 0.58f, 0.55f), glm::vec3(0.45f, 0.44f, 0.42f), 2);
-	GLuint ballTexture = CreateCheckerTexture(glm::vec3(0.85f, 0.15f, 0.10f), glm::vec3(0.90f, 0.88f, 0.80f), 8);
-	GLuint cowTexture = LoadTextureTileBox(PROJECT_DIR "/assets/lab3/spot_texture.png");
+	// Textures: checkerboards made in code, so that distances and motion are easy to judge:
+	// carpet in 1 m squares, wallpaper in 0.5 m squares, ceiling tiles of 0.6 m
+	GLuint carpet = CreateCheckerTexture(glm::vec3(0.50f, 0.42f, 0.26f), glm::vec3(0.44f, 0.37f, 0.23f), 2);
+	GLuint wallpaper = CreateCheckerTexture(glm::vec3(0.80f, 0.74f, 0.48f), glm::vec3(0.74f, 0.68f, 0.44f), 2);
+	GLuint ceilingTiles = CreateCheckerTexture(glm::vec3(0.84f, 0.82f, 0.74f), glm::vec3(0.76f, 0.74f, 0.66f), 2);
 
-	// The scene
+	// The scene: floor, ceiling and the walls of the test room
+	std::vector<Rect> walls = TestRoomWalls();
+	Rect roomArea = { { -5.2f, -4.2f }, { 5.2f, 4.2f } };
 	std::vector<Mesh> meshes;
-	meshes.push_back(MakeGround(800.0f, 16.0f, paving));
-	meshes.push_back(MakeBox(glm::vec3(-250, 0, -230), glm::vec3(150, 200, 120), 0.0f, facade0));
-	meshes.push_back(MakeBox(glm::vec3(240, 0, -240), glm::vec3(170, 150, 130), 0.0f, facade1));
-	meshes.push_back(MakeBox(glm::vec3(-260, 0, 220), glm::vec3(130, 130, 150), 0.3f, facade3));
-	meshes.push_back(MakeCylinder(glm::vec3(230, 0, 210), 60.0f, 260.0f, 48, 3.0f, facade4));
-	meshes.push_back(MakeBox(glm::vec3(0, 0, 0), glm::vec3(70, 40, 70), 0.0f, paving));      // plinth
-	meshes.push_back(MakeSphere(glm::vec3(0, 85, 0), 45.0f, 24, 48, ballTexture));            // ball on the plinth
-	meshes.push_back(LoadOBJ(PROJECT_DIR "/assets/lab3/spot_triangulated.obj", glm::vec3(-110, 0, 150), 90.0f, -1.7f, cowTexture));   // Spot the cow, 90 high
+	meshes.push_back(MakeFloorOrCeiling(roomArea, 0.0f, true, 2.0f, carpet));
+	meshes.push_back(MakeFloorOrCeiling(roomArea, ceilingHeight, false, 1.2f, ceilingTiles));
+	for (const Rect &wall : walls) meshes.push_back(MakeBlock(wall, ceilingHeight, 1.0f, wallpaper));
 	for (Mesh &m : meshes) m.initialize();
 
 	// Shadow map: a depth texture attached to a frame buffer object (FBO), as in part A
@@ -569,18 +400,12 @@ int main(int argc, char **argv)
 		float frameTime = (float)(now - lastTime);     // real time since the last frame
 		lastTime = now;
 
-		// Move the lamp around the square: 0.5 radians per second.
-		// A screenshot steps a fixed 1/60 s per frame instead, so the same command always gives the same picture.
-		float deltaTime = screenshotFile ? 1.0f / 60.0f : frameTime;
-		if (lampMoving) lampAngle += 0.5f * deltaTime;
-		glm::vec3 lightPosition(lampRadius * cos(lampAngle), lampHeight, lampRadius * sin(lampAngle));
-
-		// Light-space view and projection: a camera at the lamp, looking straight down
+		// Light-space view and projection: a camera at the light, looking straight down
 		glm::mat4 lightView = glm::lookAt(lightPosition, lightPosition + glm::vec3(0.0f, -1.0f, 0.0f), lightUp);
 		glm::mat4 lightProjection = glm::perspective(glm::radians(depthFoV), (float)shadowMapWidth / shadowMapHeight, depthNear, depthFar);
 		glm::mat4 lightSpaceMatrix = lightProjection * lightView;
 
-		// Pass 1: depth from the lamp into the shadow map, with the acne fix from part A
+		// Pass 1: depth from the light into the shadow map, with the acne fix from Lab 3
 		glBindFramebuffer(GL_FRAMEBUFFER, depthFBO);
 		glViewport(0, 0, shadowMapWidth, shadowMapHeight);
 		glClear(GL_DEPTH_BUFFER_BIT);
@@ -645,8 +470,8 @@ int main(int argc, char **argv)
 
 	// Clean up
 	for (Mesh &m : meshes) m.cleanup();
-	GLuint textures[] = { facade0, facade1, facade3, facade4, paving, ballTexture, cowTexture, depthTexture };
-	glDeleteTextures(8, textures);
+	GLuint textures[] = { carpet, wallpaper, ceilingTiles, depthTexture };
+	glDeleteTextures(4, textures);
 	glDeleteFramebuffers(1, &depthFBO);
 	glDeleteFramebuffers(1, &sceneFBO);    // deleting 0 does nothing, so this is fine without a screenshot
 	glDeleteRenderbuffers(1, &sceneColorBuffer);
@@ -668,17 +493,14 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	if (key == GLFW_KEY_RIGHT && pressed) viewAzimuth += 0.05f;
 	if (key == GLFW_KEY_UP && pressed) viewPolar = glm::min(viewPolar + 0.05f, 1.5f);
 	if (key == GLFW_KEY_DOWN && pressed) viewPolar = glm::max(viewPolar - 0.05f, 0.05f);
-	if (key == GLFW_KEY_W && pressed) viewDistance = glm::max(viewDistance - 25.0f, 200.0f);
-	if (key == GLFW_KEY_S && pressed) viewDistance = glm::min(viewDistance + 25.0f, 2000.0f);
-
-	if (key == GLFW_KEY_SPACE && action == GLFW_PRESS) lampMoving = !lampMoving;
+	if (key == GLFW_KEY_W && pressed) viewDistance = glm::max(viewDistance - 0.5f, 3.0f);
+	if (key == GLFW_KEY_S && pressed) viewDistance = glm::min(viewDistance + 0.5f, 40.0f);
 
 	if (key == GLFW_KEY_R && action == GLFW_PRESS)
 	{
 		viewAzimuth = 1.2f;
-		viewPolar = 0.45f;
-		viewDistance = 950.0f;
-		lampAngle = 0.5f;
+		viewPolar = 1.0f;
+		viewDistance = 14.0f;
 	}
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
