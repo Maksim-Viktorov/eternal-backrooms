@@ -7,23 +7,24 @@
 #include <stb/stb_image_write.h>
 
 #include <render/shader.h>
+#include <render/texture.h>
 #include <app/camera.h>
 #include <app/player.h>
+#include <world/world.h>
 
-#include <vector>
+#include <cmath>
 #include <cstdlib>
-#include <iostream>
-#include <sstream>
 #include <iomanip>
+#include <iostream>
+#include <memory>
+#include <sstream>
 #include <string>
-#define _USE_MATH_DEFINES
-#include <math.h>
+#include <vector>
 
 // Eternal Backrooms
 //
-// For now: a hand-built test room, to try the camera and the collision before the maze exists.
-// It grew from the Lab 3 town square: the meshes, the checkerboard textures, the light with its
-// shadow map and the shaders work as they did there, but everything is now in metres.
+// An endless maze, built around you as you walk (src/world/). For now it is lit by a soft placeholder light;
+// the real lighting comes next.
 //
 // Controls
 //   W / S or Up / Down  walk forwards / backwards
@@ -35,6 +36,7 @@
 //   Esc                 quit
 //
 // Developer options
+//   --seed n                             build the maze from seed n (1 if not given)
 //   --pose name                          start from a named viewpoint (see poses[] below)
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
@@ -60,150 +62,8 @@ static bool KeyDown(int key) {
 	return glfwGetKey(window, key) == GLFW_PRESS;
 }
 
-// The light: one point light just under the ceiling of the main room, warm like a fluorescent panel
-static glm::vec3 lightPosition(-0.5f, 2.45f, 0.8f);
-static glm::vec3 lightIntensity(18.0f, 16.0f, 11.0f);
-
-// Shadow mapping: a light camera at the light, looking straight down, as in Lab 3.
-// Its field of view is wider than Lab 3's 120 degrees, so that the shadow map covers the whole room.
-static glm::vec3 lightUp(0.0f, 0.0f, 1.0f);
-static int shadowMapWidth = 0;
-static int shadowMapHeight = 0;
-static float depthFoV = 150.0f;
-static float depthNear = 0.1f;
-static float depthFar = 15.0f;
-
-// A checkerboard texture made in code: squares x squares tiles in two colours
-static GLuint CreateCheckerTexture(glm::vec3 colorA, glm::vec3 colorB, int squares) {
-	const int size = 256;
-	std::vector<uint8_t> img(size * size * 3);
-	for (int y = 0; y < size; ++y) {
-		for (int x = 0; x < size; ++x) {
-			bool a = ((x * squares / size) + (y * squares / size)) % 2 == 0;
-			glm::vec3 c = a ? colorA : colorB;
-			for (int k = 0; k < 3; ++k) img[(y * size + x) * 3 + k] = (uint8_t)(c[k] * 255.0f);
-		}
-	}
-
-	GLuint texture;
-	glGenTextures(1, &texture);
-	glBindTexture(GL_TEXTURE_2D, texture);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, size, size, 0, GL_RGB, GL_UNSIGNED_BYTE, img.data());
-	glGenerateMipmap(GL_TEXTURE_2D);
-	return texture;
-}
-
-// A triangle mesh with one texture.
-// Its vertices are already in world coordinates, so it needs no model matrix,
-// and the shadow pass can use the depth shaders from part A unchanged.
-struct Mesh {
-	std::vector<glm::vec3> positions;
-	std::vector<glm::vec3> normals;
-	std::vector<glm::vec2> uvs;
-	std::vector<GLuint> indices;
-	GLuint texture = 0;
-
-	// OpenGL buffers
-	GLuint vertexArrayID;
-	GLuint vertexBufferID;
-	GLuint normalBufferID;
-	GLuint uvBufferID;
-	GLuint indexBufferID;
-
-	// Add one vertex and return its index
-	GLuint addVertex(glm::vec3 p, glm::vec3 n, glm::vec2 uv) {
-		positions.push_back(p);
-		normals.push_back(n);
-		uvs.push_back(uv);
-		return (GLuint)positions.size() - 1;
-	}
-
-	// Add a flat quad. The corners go counter-clockwise as seen from the front:
-	// bottom-left, bottom-right, top-right, top-left. The normal comes from a cross product.
-	// uvMax says how many times the texture repeats across (x) and up (y) the quad.
-	// V = 0 is the top of the image (stb_image gives the top row first), so the bottom corners get V = uvMax.y.
-	void addQuad(glm::vec3 p0, glm::vec3 p1, glm::vec3 p2, glm::vec3 p3, glm::vec2 uvMax) {
-		glm::vec3 n = glm::normalize(glm::cross(p1 - p0, p2 - p0));
-		GLuint i0 = addVertex(p0, n, glm::vec2(0.0f, uvMax.y));
-		GLuint i1 = addVertex(p1, n, glm::vec2(uvMax.x, uvMax.y));
-		GLuint i2 = addVertex(p2, n, glm::vec2(uvMax.x, 0.0f));
-		GLuint i3 = addVertex(p3, n, glm::vec2(0.0f, 0.0f));
-		indices.insert(indices.end(), { i0, i1, i2, i0, i2, i3 });
-	}
-
-	void initialize() {
-		// The vertex array object (VAO) remembers which buffer feeds which shader input,
-		// so this is set up once here, and render() only has to bind the VAO.
-		glGenVertexArrays(1, &vertexArrayID);
-		glBindVertexArray(vertexArrayID);
-
-		glGenBuffers(1, &vertexBufferID);
-		glBindBuffer(GL_ARRAY_BUFFER, vertexBufferID);
-		glBufferData(GL_ARRAY_BUFFER, positions.size() * sizeof(glm::vec3), positions.data(), GL_STATIC_DRAW);
-		glEnableVertexAttribArray(0);
-		glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, 0);
-
-		glGenBuffers(1, &normalBufferID);
-		glBindBuffer(GL_ARRAY_BUFFER, normalBufferID);
-		glBufferData(GL_ARRAY_BUFFER, normals.size() * sizeof(glm::vec3), normals.data(), GL_STATIC_DRAW);
-		glEnableVertexAttribArray(1);
-		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, 0);
-
-		glGenBuffers(1, &uvBufferID);
-		glBindBuffer(GL_ARRAY_BUFFER, uvBufferID);
-		glBufferData(GL_ARRAY_BUFFER, uvs.size() * sizeof(glm::vec2), uvs.data(), GL_STATIC_DRAW);
-		glEnableVertexAttribArray(2);
-		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, 0, 0);
-
-		glGenBuffers(1, &indexBufferID);
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBufferID);
-		glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(GLuint), indices.data(), GL_STATIC_DRAW);
-
-		glBindVertexArray(0);
-	}
-
-	// Draw with whatever shader program is active. The caller sets the uniforms.
-	void render() {
-		glActiveTexture(GL_TEXTURE1);
-		glBindTexture(GL_TEXTURE_2D, texture);
-
-		glBindVertexArray(vertexArrayID);
-		glDrawElements(GL_TRIANGLES, (GLsizei)indices.size(), GL_UNSIGNED_INT, (void*)0);
-		glBindVertexArray(0);
-	}
-
-	void cleanup() {
-		glDeleteBuffers(1, &vertexBufferID);
-		glDeleteBuffers(1, &normalBufferID);
-		glDeleteBuffers(1, &uvBufferID);
-		glDeleteBuffers(1, &indexBufferID);
-		glDeleteVertexArrays(1, &vertexArrayID);
-	}
-};
-
-// The test room: 10 m x 8 m inside and 2.7 m high, the height of the maze's ceiling.
-// A 12 cm wall with a 1 m doorway splits it into a main room and a side room,
-// and a square pillar stands in the main room.
-// One list of wall rectangles both draws the walls and, from the next step on, stops the player.
-static const float ceilingHeight = 2.7f;
-
-static std::vector<Rect> TestRoomWalls() {
-	return {
-		{ { -5.2f, -4.2f }, { -5.0f,  4.2f } },    // outer walls, 20 cm thick: west
-		{ {  5.0f, -4.2f }, {  5.2f,  4.2f } },    // east
-		{ { -5.0f, -4.2f }, {  5.0f, -4.0f } },    // north
-		{ { -5.0f,  4.0f }, {  5.0f,  4.2f } },    // south
-		{ { 1.44f, -4.0f }, { 1.56f,  1.5f } },    // the thin inner wall, with a doorway from z = 1.5 to 2.5
-		{ { 1.44f,  2.5f }, { 1.56f,  4.0f } },
-		{ { -2.3f, -1.3f }, { -1.7f, -0.7f } },    // a 0.6 m square pillar
-	};
-}
-
-// Named viewpoints in the test room, so that a screenshot can be taken again from exactly the same place.
+// Named viewpoints, so that a screenshot can be taken again from exactly the same place. They are measured in metres
+// from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed.
 // The program starts from "start" unless --pose names another.
 struct Pose {
 	const char *name;
@@ -211,9 +71,7 @@ struct Pose {
 	float yawDegrees, pitchDegrees;
 };
 static const Pose poses[] = {
-	{ "start",     -4.2f,  3.2f,   45.0f,  0.0f },    // a corner of the main room, looking at the pillar and the doorway
-	{ "doorway",   -1.0f,  2.0f,   90.0f, -5.0f },    // facing the doorway into the side room
-	{ "side-room",  4.2f, -3.2f, -152.6f,  0.0f },    // in the dark side room, looking back at the doorway
+	{ "start", 8.4f, 8.4f, -45.0f, 0.0f },    // in the showcase room, looking at its far corner
 };
 
 static const Pose *FindPose(const std::string &name) {
@@ -221,35 +79,6 @@ static const Pose *FindPose(const std::string &name) {
 		if (name == pose.name) return &pose;
 	}
 	return NULL;
-}
-
-// A wall or pillar: a box standing on the rectangle r, as high as the ceiling.
-// The four sides face outwards, and so does the top (seen only from above the ceiling).
-// The texture repeats every `tile` metres, so all walls share one scale whatever their size.
-static Mesh MakeBlock(const Rect &r, float height, float tile, GLuint texture) {
-	Mesh m;
-	m.texture = texture;
-	float x0 = r.min.x, x1 = r.max.x, z0 = r.min.y, z1 = r.max.y;
-	glm::vec2 uvAlongX((x1 - x0) / tile, height / tile);
-	glm::vec2 uvAlongZ((z1 - z0) / tile, height / tile);
-	m.addQuad(glm::vec3(x0, 0, z1), glm::vec3(x1, 0, z1), glm::vec3(x1, height, z1), glm::vec3(x0, height, z1), uvAlongX);   // front (+z)
-	m.addQuad(glm::vec3(x1, 0, z1), glm::vec3(x1, 0, z0), glm::vec3(x1, height, z0), glm::vec3(x1, height, z1), uvAlongZ);   // right (+x)
-	m.addQuad(glm::vec3(x1, 0, z0), glm::vec3(x0, 0, z0), glm::vec3(x0, height, z0), glm::vec3(x1, height, z0), uvAlongX);   // back (-z)
-	m.addQuad(glm::vec3(x0, 0, z0), glm::vec3(x0, 0, z1), glm::vec3(x0, height, z1), glm::vec3(x0, height, z0), uvAlongZ);   // left (-x)
-	m.addQuad(glm::vec3(x0, height, z1), glm::vec3(x1, height, z1), glm::vec3(x1, height, z0), glm::vec3(x0, height, z0),
-		glm::vec2((x1 - x0) / tile, (z1 - z0) / tile));                                                                     // top
-	return m;
-}
-
-// A floor (facing up) or a ceiling (facing down) over the rectangle r, at height y
-static Mesh MakeFloorOrCeiling(const Rect &r, float y, bool facingUp, float tile, GLuint texture) {
-	Mesh m;
-	m.texture = texture;
-	glm::vec2 uv((r.max.x - r.min.x) / tile, (r.max.y - r.min.y) / tile);
-	glm::vec3 a(r.min.x, y, r.max.y), b(r.max.x, y, r.max.y), c(r.max.x, y, r.min.y), d(r.min.x, y, r.min.y);
-	if (facingUp) m.addQuad(a, b, c, d, uv);
-	else m.addQuad(d, c, b, a, uv);    // the other way round, so the normal points down
-	return m;
 }
 
 // Save the picture in the frame buffer that is bound now as a PNG file.
@@ -269,14 +98,16 @@ static bool SaveScreenshot(const char *path, int width, int height) {
 
 int main(int argc, char **argv)
 {
-	// Developer options: --pose name, --screenshot file.png [--frames n] (see the top of this file)
+	// Developer options (see the top of this file)
+	uint64_t seed = 1;
 	const Pose *pose = &poses[0];
 	const char *screenshotFile = NULL;
 	int screenshotFrames = 1;
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
-		if (arg == "--pose" && i + 1 < argc)
+		if (arg == "--seed" && i + 1 < argc) seed = std::strtoull(argv[++i], NULL, 10);
+		else if (arg == "--pose" && i + 1 < argc)
 		{
 			pose = FindPose(argv[++i]);
 			if (pose == NULL)
@@ -291,7 +122,7 @@ int main(int argc, char **argv)
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else
 		{
-			std::cerr << "Usage: backrooms [--pose name] [--screenshot file.png [--frames n]]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--screenshot file.png [--frames n]]" << std::endl;
 			return 1;
 		}
 	}
@@ -341,74 +172,40 @@ int main(int argc, char **argv)
 		return -1;
 	}
 
-	// Shadow map size: the size of the window's frame buffer when it opens, as in part A.
-	// It stays the same when the window is resized.
-	glfwGetFramebufferSize(window, &shadowMapWidth, &shadowMapHeight);
-
-	// Background: night sky
-	glClearColor(0.02f, 0.02f, 0.05f, 0.0f);
-
 	glEnable(GL_DEPTH_TEST);
 	glEnable(GL_CULL_FACE);
 
-	// Shaders: the scene shader (texture, lighting, shadow) and the depth shader from part A
-	GLuint programID = LoadShadersFromFile(PROJECT_DIR "/shaders/myscene.vert", PROJECT_DIR "/shaders/myscene.frag");
-	GLuint depthProgramID = LoadShadersFromFile(PROJECT_DIR "/shaders/depth.vert", PROJECT_DIR "/shaders/depth.frag");
-	if (programID == 0 || depthProgramID == 0)
+	GLuint programID = LoadShadersFromFile(PROJECT_DIR "/shaders/world.vert", PROJECT_DIR "/shaders/world.frag");
+	if (programID == 0)
 	{
 		std::cerr << "Failed to load shaders." << std::endl;
 	}
-	GLuint mvpMatrixID = glGetUniformLocation(programID, "MVP");
-	GLuint lightPositionID = glGetUniformLocation(programID, "lightPosition");
-	GLuint lightIntensityID = glGetUniformLocation(programID, "lightIntensity");
-	GLuint lightSpaceMatrixID = glGetUniformLocation(programID, "lightSpaceMatrix");
-	GLuint shadowMapID = glGetUniformLocation(programID, "shadowMap");
-	GLuint textureSamplerID = glGetUniformLocation(programID, "textureSampler");
-	GLuint depthMatrixID = glGetUniformLocation(depthProgramID, "lightSpaceMatrix");
+	GLint viewProjectionID = glGetUniformLocation(programID, "viewProjection");
+	GLint chunkOffsetID = glGetUniformLocation(programID, "chunkOffset");
+	GLint materialsID = glGetUniformLocation(programID, "materials");
+	GLint cameraPositionID = glGetUniformLocation(programID, "cameraPosition");
+	GLint timeID = glGetUniformLocation(programID, "time");
 
-	// Textures: checkerboards made in code, so that distances and motion are easy to judge:
-	// carpet in 1 m squares, wallpaper in 0.5 m squares, ceiling tiles of 0.6 m
-	GLuint carpet = CreateCheckerTexture(glm::vec3(0.50f, 0.42f, 0.26f), glm::vec3(0.44f, 0.37f, 0.23f), 2);
-	GLuint wallpaper = CreateCheckerTexture(glm::vec3(0.80f, 0.74f, 0.48f), glm::vec3(0.74f, 0.68f, 0.44f), 2);
-	GLuint ceilingTiles = CreateCheckerTexture(glm::vec3(0.84f, 0.82f, 0.74f), glm::vec3(0.76f, 0.74f, 0.66f), 2);
+	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
+	const int textureSize = 1024;
+	std::vector<Image> layers(materialCount);
+	layers[Wallpaper] = MakeWallpaper(textureSize);
+	layers[Carpet] = LoadImage(PROJECT_DIR "/assets/textures/carpet.jpg", textureSize);
+	layers[CeilingTiles] = LoadImage(PROJECT_DIR "/assets/textures/ceiling_tiles.jpg", textureSize);
+	layers[PanelDiffuser] = MakePanel(textureSize);
+	layers[Concrete] = LoadImage(PROJECT_DIR "/assets/textures/concrete.jpg", textureSize);
+	layers[PoolTiles] = MakePoolTiles(textureSize);
+	GLuint materials = CreateTextureArray(layers);
+	layers.clear();
 
-	// The scene: floor, ceiling and the walls of the test room
-	std::vector<Rect> walls = TestRoomWalls();
-	Rect roomArea = { { -5.2f, -4.2f }, { 5.2f, 4.2f } };
-	std::vector<Mesh> meshes;
-	meshes.push_back(MakeFloorOrCeiling(roomArea, 0.0f, true, 2.0f, carpet));
-	meshes.push_back(MakeFloorOrCeiling(roomArea, ceilingHeight, false, 1.2f, ceilingTiles));
-	for (const Rect &wall : walls) meshes.push_back(MakeBlock(wall, ceilingHeight, 1.0f, wallpaper));
-	for (Mesh &m : meshes) m.initialize();
-
-	// Start from the chosen viewpoint
+	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
+	std::unique_ptr<World> world(new World(seed));
 	player.position = glm::vec3(pose->x, eyeHeight, pose->z);
 	camera.yaw = glm::radians(pose->yawDegrees);
 	camera.pitch = glm::radians(pose->pitchDegrees);
+	std::vector<Rect> nearbyWalls;
 
-	// Shadow map: a depth texture attached to a frame buffer object (FBO), as in part A
-	GLuint depthTexture;
-	glGenTextures(1, &depthTexture);
-	glBindTexture(GL_TEXTURE_2D, depthTexture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowMapWidth, shadowMapHeight, 0, GL_DEPTH_COMPONENT, GL_FLOAT, NULL);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-	GLuint depthFBO;
-	glGenFramebuffers(1, &depthFBO);
-	glBindFramebuffer(GL_FRAMEBUFFER, depthFBO);
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTexture, 0);
-	glDrawBuffer(GL_NONE);
-	glReadBuffer(GL_NONE);
-	if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-	{
-		std::cerr << "Shadow map FBO is not complete." << std::endl;
-	}
-	glBindFramebuffer(GL_FRAMEBUFFER, 0);
-
-	// Where pass 2 draws: normally the window (frame buffer 0).
+	// Where the scene is drawn: normally the window (frame buffer 0).
 	// A screenshot draws into an FBO of the same size instead: OpenGL does not promise to keep
 	// the pixels of a window that is not on the screen, but an FBO's pixels can always be read back.
 	GLuint sceneFBO = 0, sceneColorBuffer = 0, sceneDepthBuffer = 0;
@@ -435,6 +232,7 @@ int main(int argc, char **argv)
 
 	int framesDrawn = 0;
 	int exitCode = 0;
+	float simulatedTime = 0.0f;    // seconds of game time, for the flickering panels
 	float fTime = 0.0f;			// Time for measuring fps
 	unsigned long frames = 0;
 	double lastTime = glfwGetTime();
@@ -457,6 +255,21 @@ int main(int argc, char **argv)
 		// Time step for moving and turning. A screenshot steps a fixed 1/60 s per frame, so the same command
 		// always gives the same picture; otherwise it is the real frame time, at most 0.1 s, so a stall is no jump.
 		float deltaTime = screenshotFile ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
+		simulatedTime += deltaTime;
+
+		// Floating origin: once the player has walked into another chunk, that chunk becomes the origin,
+		// and the player moves back by whole chunks, so their position stays within [0, 40) m
+		int64_t chunksX = (int64_t)std::floor(player.position.x / chunkSize);
+		int64_t chunksZ = (int64_t)std::floor(player.position.z / chunkSize);
+		if (chunksX != 0 || chunksZ != 0)
+		{
+			ChunkCoord origin = world->origin();
+			world->setOrigin(ChunkCoord{ origin.x + chunksX, origin.z + chunksZ });
+			player.position -= glm::vec3((float)chunksX * chunkSize, 0.0f, (float)chunksZ * chunkSize);
+		}
+
+		// Build, upload and free chunks around the player. A screenshot builds everything in sight at once.
+		world->update(screenshotFile != NULL);
 
 		// Look around: Left / Right turn at a steady speed, and the mouse turns by how far it moved
 		float turnKeys = (KeyDown(GLFW_KEY_RIGHT) ? 1.0f : 0.0f) - (KeyDown(GLFW_KEY_LEFT) ? 1.0f : 0.0f);
@@ -471,51 +284,32 @@ int main(int argc, char **argv)
 		lastCursorX = cursorX;
 		lastCursorY = cursorY;
 
-		// Walk the way the camera faces, sliding along the walls; the player then puts the camera at its eye
+		// Walk the way the camera faces, sliding along the walls near the player; the player then puts the camera at its eye
 		PlayerInput input;
 		input.forward = (KeyDown(GLFW_KEY_W) || KeyDown(GLFW_KEY_UP) ? 1.0f : 0.0f)
 			- (KeyDown(GLFW_KEY_S) || KeyDown(GLFW_KEY_DOWN) ? 1.0f : 0.0f);
 		input.strafe = (KeyDown(GLFW_KEY_D) ? 1.0f : 0.0f) - (KeyDown(GLFW_KEY_A) ? 1.0f : 0.0f);
 		input.run = KeyDown(GLFW_KEY_LEFT_SHIFT) || KeyDown(GLFW_KEY_RIGHT_SHIFT);
-		player.update(input, camera, deltaTime, walls);
+		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
+		player.update(input, camera, deltaTime, nearbyWalls);
 
-		// Light-space view and projection: a camera at the light, looking straight down
-		glm::mat4 lightView = glm::lookAt(lightPosition, lightPosition + glm::vec3(0.0f, -1.0f, 0.0f), lightUp);
-		glm::mat4 lightProjection = glm::perspective(glm::radians(depthFoV), (float)shadowMapWidth / shadowMapHeight, depthNear, depthFar);
-		glm::mat4 lightSpaceMatrix = lightProjection * lightView;
-
-		// Pass 1: depth from the light into the shadow map, with the acne fix from Lab 3
-		glBindFramebuffer(GL_FRAMEBUFFER, depthFBO);
-		glViewport(0, 0, shadowMapWidth, shadowMapHeight);
-		glClear(GL_DEPTH_BUFFER_BIT);
-		glUseProgram(depthProgramID);
-		glUniformMatrix4fv(depthMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
-		glEnable(GL_POLYGON_OFFSET_FILL);
-		glPolygonOffset(2.0f, 4.0f);
-		for (Mesh &m : meshes) m.render();
-		glDisable(GL_POLYGON_OFFSET_FILL);
-
-		// Pass 2: the scene from the camera, into the window (or the screenshot's FBO)
+		// Draw the maze, into the window (or the screenshot's FBO)
 		glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
 		glViewport(0, 0, width, height);
+		glClearColor(0.513f, 0.470f, 0.326f, 1.0f);    // the haze of world.frag, gamma-encoded as the shader's output is
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-		glm::mat4 vp = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
+		float aspect = (float)width / height;
+		glm::mat4 vp = camera.projectionMatrix(aspect) * camera.viewMatrix();
 
 		glUseProgram(programID);
-		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &vp[0][0]);
-		glUniform3fv(lightPositionID, 1, &lightPosition[0]);
-		glUniform3fv(lightIntensityID, 1, &lightIntensity[0]);
-		glUniformMatrix4fv(lightSpaceMatrixID, 1, GL_FALSE, &lightSpaceMatrix[0][0]);
-
-		// Two textures at once, so two texture units:
-		// unit 0 = the shadow map, unit 1 = the texture of each mesh (bound in Mesh::render)
+		glUniformMatrix4fv(viewProjectionID, 1, GL_FALSE, &vp[0][0]);
+		glUniform3fv(cameraPositionID, 1, &camera.position[0]);
+		glUniform1f(timeID, simulatedTime);
 		glActiveTexture(GL_TEXTURE0);
-		glBindTexture(GL_TEXTURE_2D, depthTexture);
-		glUniform1i(shadowMapID, 0);
-		glUniform1i(textureSamplerID, 1);
-
-		for (Mesh &m : meshes) m.render();
+		glBindTexture(GL_TEXTURE_2D_ARRAY, materials);
+		glUniform1i(materialsID, 0);
+		world->draw(vp, chunkOffsetID);
 
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
@@ -544,16 +338,13 @@ int main(int argc, char **argv)
 	} // Check if the ESC key was pressed or the window was closed
 	while (!glfwWindowShouldClose(window));
 
-	// Clean up
-	for (Mesh &m : meshes) m.cleanup();
-	GLuint textures[] = { carpet, wallpaper, ceilingTiles, depthTexture };
-	glDeleteTextures(4, textures);
-	glDeleteFramebuffers(1, &depthFBO);
+	// Clean up: the maze first, while its GPU buffers can still be freed
+	world.reset();
+	glDeleteTextures(1, &materials);
 	glDeleteFramebuffers(1, &sceneFBO);    // deleting 0 does nothing, so this is fine without a screenshot
 	glDeleteRenderbuffers(1, &sceneColorBuffer);
 	glDeleteRenderbuffers(1, &sceneDepthBuffer);
 	glDeleteProgram(programID);
-	glDeleteProgram(depthProgramID);
 
 	// Close OpenGL window and terminate GLFW
 	glfwTerminate();

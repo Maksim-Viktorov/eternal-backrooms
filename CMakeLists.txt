@@ -28,7 +28,7 @@ include_directories(SYSTEM
 	external/glm-0.9.7.1/
 )
 
-# The project's program. It starts as the Lab 3 town square (src/main.cpp).
+# The project's program: the endless maze (src/main.cpp)
 add_executable(backrooms
 	src/main.cpp
 	src/app/camera.cpp
