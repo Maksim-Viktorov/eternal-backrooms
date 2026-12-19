@@ -296,3 +296,23 @@ std::vector<Rect> ChunkWalls(const ChunkLayout &layout) {
 	}
 	return rects;
 }
+
+// PCG hash (Jarzynski and Olano 2020): 32 random bits from 32 bits. Small and fast, which is all a flicker needs.
+static uint32_t Pcg(uint32_t v) {
+	uint32_t state = v * 747796405u + 2891336453u;
+	uint32_t word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+	return (word >> 22u) ^ word;
+}
+
+static float PcgUnit(uint32_t v) {
+	return (float)Pcg(v) / 4294967295.0f;
+}
+
+float PanelBrightness(Light light, uint8_t pattern, float time) {
+	if (light == Light::On) return 1.0f;
+	if (light != Light::Flickering) return 0.0f;
+	uint32_t spell = (uint32_t)(time / 2.0f);
+	if (PcgUnit(pattern * 7919u + spell * 104729u) > 0.35f) return 1.0f;    // a calm spell
+	uint32_t blink = (uint32_t)(time * 14.0f);
+	return PcgUnit(pattern * 15485863u + blink * 32452843u) < 0.5f ? 0.08f : 1.0f;
+}

@@ -65,6 +65,11 @@ struct ChunkLayout {
 // Build a chunk from the seed and its coordinates
 ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord);
 
+// How brightly a ceiling panel shines at a moment, in seconds of game time: 1 when on, 0 when off or absent.
+// A flickering one has two-second spells in which it stutters, blinking on and off 14 times a second;
+// its pattern (from the chunk's hash) makes every panel fail differently.
+float PanelBrightness(Light light, uint8_t pattern, float time);
+
 // The spawn chunk (0, 0) always has a showcase room in this corner: cells [0, 4) x [0, 4)
 const int showcaseCells = 4;
 

@@ -299,6 +299,25 @@ static void TestMesh() {
 }
 
 // Every zone turns up, the Yellow Rooms most often. Prints each zone's share, and how long a chunk takes to build.
+// Steady panels are always on and dead ones always off; a flickering one is mostly on, but stutters in some spells
+static void TestPanelBrightness() {
+	for (int i = 0; i < 1000; ++i) {
+		float t = i * 0.37f;
+		CHECK(PanelBrightness(Light::On, 7, t) == 1.0f);
+		CHECK(PanelBrightness(Light::Off, 7, t) == 0.0f);
+		CHECK(PanelBrightness(Light::None, 7, t) == 0.0f);
+	}
+	for (int pattern = 0; pattern < 256; pattern += 51) {
+		int on = 0, dim = 0;
+		for (int frame = 0; frame < 60 * 60; ++frame) {    // a minute at 60 frames a second
+			float b = PanelBrightness(Light::Flickering, (uint8_t)pattern, frame / 60.0f);
+			CHECK(b == 1.0f || b == 0.08f);
+			if (b == 1.0f) ++on; else ++dim;
+		}
+		CHECK(dim > 0 && on > dim);
+	}
+}
+
 static void TestZoneShares() {
 	int counts[zoneCount] = {};
 	int total = 0;
@@ -333,6 +352,7 @@ int main() {
 	TestShowcaseRoom();
 	TestPillarsInside();
 	TestMesh();
+	TestPanelBrightness();
 	TestZoneShares();
 	if (failures == 0) std::cout << "All maze tests passed" << std::endl;
 	return failures == 0 ? 0 : 1;
