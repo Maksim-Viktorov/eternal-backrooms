@@ -106,6 +106,7 @@ static const Pose poses[] = {
 	{ "start",    8.4f,  8.4f,  -45.0f, 0.0f },    // in the showcase room, looking at its far corner
 	{ "corridor", 48.0f, 41.25f, 90.0f, 0.0f },    // at the end of a corridor in chunk (1, 1), looking along it
 	{ "pool",    562.5f, 13.75f, 39.0f, -12.0f },  // in a big room of the Flooded Tiles, in chunk (14, 0)
+	{ "dark",   -128.75f, 1.25f, -90.0f, -5.0f },  // in a corridor of dead panels in the Dark Sector, in chunk (-4, 0)
 };
 
 static const Pose *FindPose(const std::string &name) {
