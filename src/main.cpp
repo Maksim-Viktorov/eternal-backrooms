@@ -7,6 +7,7 @@
 #include <stb/stb_image_write.h>
 
 #include <render/shader.h>
+#include <app/camera.h>
 #include <app/player.h>
 
 #include <vector>
@@ -25,10 +26,9 @@
 // shadow map and the shaders work as they did there, but everything is now in metres.
 //
 // Controls
-//   Arrow keys  orbit the camera (left / right, up / down)
-//   W / S       zoom in / out
-//   R           reset the camera
-//   Esc         quit
+//   Mouse         look around (Tab releases the mouse, or captures it again)
+//   Left / Right  turn left / right
+//   Esc           quit
 //
 // Developer option
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
@@ -39,17 +39,14 @@ static int windowWidth = 1280;
 static int windowHeight = 720;
 
 static void key_callback(GLFWwindow *window, int key, int scancode, int action, int mode);
+static void SetMouseCaptured(bool captured);
 
-// Camera: it sits on a sphere around lookat, like in Lab 2, and looks down into the room.
-// The ceiling faces down, so from above it is not drawn.
-static glm::vec3 lookat(-0.5f, 0.0f, 0.0f);
-static glm::vec3 up(0.0f, 1.0f, 0.0f);
-static float viewAzimuth = 1.2f;        // angle around the vertical axis, in radians
-static float viewPolar = 1.0f;          // angle above the floor, in radians
-static float viewDistance = 14.0f;
-static float FoV = 45.0f;
-static float zNear = 0.1f;
-static float zFar = 100.0f;
+// Camera: first person. The mouse turns it while the window has captured the mouse.
+static Camera camera;
+static const float turnSpeed = 2.0f;              // Left / Right keys, in radians per second
+static const float mouseSensitivity = 0.0025f;    // radians per pixel of mouse movement
+static bool mouseCaptured = false;
+static double lastCursorX = 0.0, lastCursorY = 0.0;
 
 // The light: one point light just under the ceiling of the main room, warm like a fluorescent panel
 static glm::vec3 lightPosition(-0.5f, 2.45f, 0.8f);
@@ -284,6 +281,9 @@ int main(int argc, char **argv)
 	glfwSetInputMode(window, GLFW_STICKY_KEYS, GL_TRUE);
 	glfwSetKeyCallback(window, key_callback);
 
+	// Capture the mouse for looking around, except for a screenshot, which takes no input
+	if (!screenshotFile) SetMouseCaptured(true);
+
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
 	int version = gladLoadGL(glfwGetProcAddress);
 	if (version == 0)
@@ -331,6 +331,10 @@ int main(int argc, char **argv)
 	meshes.push_back(MakeFloorOrCeiling(roomArea, ceilingHeight, false, 1.2f, ceilingTiles));
 	for (const Rect &wall : walls) meshes.push_back(MakeBlock(wall, ceilingHeight, 1.0f, wallpaper));
 	for (Mesh &m : meshes) m.initialize();
+
+	// Start at eye height (1.6 m) in a corner of the main room, looking across it at the pillar and the doorway
+	camera.position = glm::vec3(-4.2f, 1.6f, 3.2f);
+	camera.yaw = glm::radians(45.0f);
 
 	// Shadow map: a depth texture attached to a frame buffer object (FBO), as in part A
 	GLuint depthTexture;
@@ -400,6 +404,24 @@ int main(int argc, char **argv)
 		float frameTime = (float)(now - lastTime);     // real time since the last frame
 		lastTime = now;
 
+		// Time step for moving and turning. A screenshot steps a fixed 1/60 s per frame, so the same command
+		// always gives the same picture; otherwise it is the real frame time, at most 0.1 s, so a stall is no jump.
+		float deltaTime = screenshotFile ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
+
+		// Look around: Left / Right turn at a steady speed, and the mouse turns by how far it moved
+		float turnKeys = (glfwGetKey(window, GLFW_KEY_RIGHT) == GLFW_PRESS ? 1.0f : 0.0f)
+			- (glfwGetKey(window, GLFW_KEY_LEFT) == GLFW_PRESS ? 1.0f : 0.0f);
+		camera.turn(turnSpeed * turnKeys * deltaTime, 0.0f);
+		double cursorX, cursorY;
+		glfwGetCursorPos(window, &cursorX, &cursorY);
+		if (mouseCaptured && glfwGetWindowAttrib(window, GLFW_FOCUSED))
+		{
+			// Moving the mouse right turns right; moving it up (smaller y) looks up
+			camera.turn(mouseSensitivity * (float)(cursorX - lastCursorX), -mouseSensitivity * (float)(cursorY - lastCursorY));
+		}
+		lastCursorX = cursorX;
+		lastCursorY = cursorY;
+
 		// Light-space view and projection: a camera at the light, looking straight down
 		glm::mat4 lightView = glm::lookAt(lightPosition, lightPosition + glm::vec3(0.0f, -1.0f, 0.0f), lightUp);
 		glm::mat4 lightProjection = glm::perspective(glm::radians(depthFoV), (float)shadowMapWidth / shadowMapHeight, depthNear, depthFar);
@@ -421,10 +443,7 @@ int main(int argc, char **argv)
 		glViewport(0, 0, width, height);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-		glm::vec3 eye = lookat + viewDistance * glm::vec3(cos(viewPolar) * cos(viewAzimuth), sin(viewPolar), cos(viewPolar) * sin(viewAzimuth));
-		glm::mat4 viewMatrix = glm::lookAt(eye, lookat, up);
-		glm::mat4 projectionMatrix = glm::perspective(glm::radians(FoV), (float)width / height, zNear, zFar);
-		glm::mat4 vp = projectionMatrix * viewMatrix;
+		glm::mat4 vp = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
 
 		glUseProgram(programID);
 		glUniformMatrix4fv(mvpMatrixID, 1, GL_FALSE, &vp[0][0]);
@@ -487,22 +506,18 @@ int main(int argc, char **argv)
 
 static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int action, int /*mode*/)
 {
-	bool pressed = (action == GLFW_PRESS || action == GLFW_REPEAT);
-
-	if (key == GLFW_KEY_LEFT && pressed) viewAzimuth -= 0.05f;
-	if (key == GLFW_KEY_RIGHT && pressed) viewAzimuth += 0.05f;
-	if (key == GLFW_KEY_UP && pressed) viewPolar = glm::min(viewPolar + 0.05f, 1.5f);
-	if (key == GLFW_KEY_DOWN && pressed) viewPolar = glm::max(viewPolar - 0.05f, 0.05f);
-	if (key == GLFW_KEY_W && pressed) viewDistance = glm::max(viewDistance - 0.5f, 3.0f);
-	if (key == GLFW_KEY_S && pressed) viewDistance = glm::min(viewDistance + 0.5f, 40.0f);
-
-	if (key == GLFW_KEY_R && action == GLFW_PRESS)
-	{
-		viewAzimuth = 1.2f;
-		viewPolar = 1.0f;
-		viewDistance = 14.0f;
-	}
+	// Tab releases the mouse (to use other windows), or captures it again
+	if (key == GLFW_KEY_TAB && action == GLFW_PRESS) SetMouseCaptured(!mouseCaptured);
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);
+}
+
+// A captured mouse is hidden and held in the window, and only its movement is used
+static void SetMouseCaptured(bool captured)
+{
+	mouseCaptured = captured;
+	glfwSetInputMode(window, GLFW_CURSOR, captured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+	// Measure from where the cursor is now, so that the view does not jump
+	glfwGetCursorPos(window, &lastCursorX, &lastCursorY);
 }

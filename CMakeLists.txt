@@ -29,6 +29,7 @@ include_directories(SYSTEM
 # The project's program. It starts as the Lab 3 town square (src/main.cpp).
 add_executable(backrooms
 	src/main.cpp
+	src/app/camera.cpp
 	src/render/shader.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
