@@ -32,6 +32,7 @@ add_executable(backrooms
 	src/app/camera.cpp
 	src/app/player.cpp
 	src/render/shader.cpp
+	src/world/collision.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
 target_include_directories(backrooms SYSTEM PRIVATE external/)
@@ -66,6 +67,7 @@ add_executable(collision_test
 	tests/collision_test.cpp
 	src/app/camera.cpp
 	src/app/player.cpp
+	src/world/collision.cpp
 )
 target_include_directories(collision_test PRIVATE src/)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
