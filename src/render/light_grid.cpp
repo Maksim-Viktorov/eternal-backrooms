@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-LightGrid::LightGrid() : texels_(size * size) {
+LightGrid::LightGrid() : texels_(size * size), rowSums_(size * size) {
 	// 16-bit floats are plenty for brightness; texelFetch reads single texels exactly, whatever the filter
 	glGenTextures(1, &texture_);
 	glBindTexture(GL_TEXTURE_2D, texture_);
@@ -39,9 +39,32 @@ void LightGrid::update(const World &world, glm::vec3 centre, float time) {
 				for (int x = 0; x < chunkCells; ++x) {
 					int gx = (int)cx * chunkCells + x - corner_.x, gz = (int)cz * chunkCells + z - corner_.y;
 					if (gx < 0 || gz < 0 || gx >= size || gz >= size) continue;
-					texels_[gz * size + gx].r = PanelBrightness(layout->light[z][x], layout->flicker[z][x], time);
+					glm::vec4 &texel = texels_[gz * size + gx];
+					texel.r = PanelBrightness(layout->light[z][x], layout->flicker[z][x], time);
+					texel.b = (layout->wallX[z][x] ? 1.0f : 0.0f) + (layout->wallZ[z][x] ? 2.0f : 0.0f);
 				}
 			}
+		}
+	}
+
+	// The light that bounces around a cell, roughly: the average brightness of the panels within 2 cells of it,
+	// counting only cells that no wall hides. Worked out along x, then along z, which is cheap, and close enough.
+	auto wallWest = [this](int gx, int gz) { return ((int)texels_[gz * size + gx].b & 1) != 0; };
+	auto wallNorth = [this](int gx, int gz) { return ((int)texels_[gz * size + gx].b & 2) != 0; };
+	for (int gz = 0; gz < size; ++gz) {
+		for (int gx = 0; gx < size; ++gx) {
+			glm::vec2 sum(texels_[gz * size + gx].r, 1.0f);
+			for (int x = gx + 1; x <= gx + 2 && x < size && !wallWest(x, gz); ++x) sum += glm::vec2(texels_[gz * size + x].r, 1.0f);
+			for (int x = gx - 1; x >= gx - 2 && x >= 0 && !wallWest(x + 1, gz); --x) sum += glm::vec2(texels_[gz * size + x].r, 1.0f);
+			rowSums_[gz * size + gx] = sum;
+		}
+	}
+	for (int gz = 0; gz < size; ++gz) {
+		for (int gx = 0; gx < size; ++gx) {
+			glm::vec2 sum = rowSums_[gz * size + gx];
+			for (int z = gz + 1; z <= gz + 2 && z < size && !wallNorth(gx, z); ++z) sum += rowSums_[z * size + gx];
+			for (int z = gz - 1; z >= gz - 2 && z >= 0 && !wallNorth(gx, z + 1); --z) sum += rowSums_[z * size + gx];
+			texels_[gz * size + gx].a = sum.x / sum.y;
 		}
 	}
 

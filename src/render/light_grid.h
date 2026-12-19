@@ -8,9 +8,12 @@
 class World;
 
 // The light grid: a small texture of the 64 x 64 cells around the player, one texel per cell, filled in again
-// every frame from the chunks that are loaded. Its red channel is how brightly the cell's ceiling panel shines
-// right now (0 if the cell has none, or a dead one). The lighting pass looks up the panels near each pixel here,
+// every frame from the chunks that are loaded. The lighting pass looks up the panels near each pixel here,
 // so lights need no list, however many of them the maze has.
+//   R  how brightly the cell's ceiling panel shines right now (0 if the cell has none, or a dead one)
+//   B  the cell's walls, the wall map: 1 for a wall on its west edge (lowest x), plus 2 for one on its north edge
+//      (lowest z). The other two edges belong to the neighbouring cells.
+//   A  the average brightness of the panels within 2 cells that no wall hides, for the light that bounces around
 class LightGrid {
 public:
 	static const int size = 64;    // cells along x and along z: 160 m, more than the haze lets the player see
@@ -32,4 +35,5 @@ private:
 	GLuint texture_ = 0;
 	glm::ivec2 corner_ = glm::ivec2(0);
 	std::vector<glm::vec4> texels_;
+	std::vector<glm::vec2> rowSums_;    // for the bounced light: (sum of brightness, number of cells) along x
 };

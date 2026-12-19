@@ -50,7 +50,7 @@ private:
 	} gBufferProgram_;
 	struct {
 		GLuint id = 0;
-		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, ambient;
+		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;

@@ -1,7 +1,8 @@
 #version 330 core
 
 // The lighting pass: one full-screen triangle that lights every pixel from the G-buffer, in HDR.
-// Each pixel is lit by the ceiling panels near it, found in the light grid, then the haze is laid over it.
+// Each pixel is lit by the ceiling panels near it that no wall hides, all found in the light grid, and by the light
+// that bounces around; then the haze is laid over it.
 
 in vec2 screenUV;
 out vec4 hdrColour;
@@ -10,12 +11,12 @@ uniform sampler2D gAlbedo;
 uniform sampler2D gNormal;
 uniform sampler2D gEmission;
 uniform sampler2D gDepth;
-uniform sampler2D lightGrid;           // each cell's panel: how brightly it shines now (see render/light_grid.h)
+uniform sampler2D lightGrid;           // each cell's panel, walls and bounced light (see render/light_grid.h)
 uniform ivec2 gridCorner;              // the cell of the light grid's texel (0, 0)
 uniform mat4 inverseViewProjection;    // from the screen back to positions measured from the floating origin
 uniform vec3 cameraPosition;
 uniform vec3 panelLight;               // the light a panel gives off at full brightness (colour times radiance)
-uniform vec3 ambient;                  // light from everywhere, standing in for the light that bounces off surfaces
+uniform vec3 bounceLight;              // irradiance from light bouncing between surfaces, where all panels are on
 
 const float PI = 3.14159265;
 const int gridSize = 64;
@@ -35,7 +36,78 @@ vec3 OctahedralDecode(vec2 e) {
 	return normalize(n);
 }
 
-// The light that reaches a point at `position`, facing N, from the panels around it, as irradiance
+// The walls of a cell of the light grid (see render/light_grid.h); 0 outside the grid
+int WallsOf(ivec2 cell) {
+	ivec2 texel = cell - gridCorner;
+	if (texel.x < 0 || texel.y < 0 || texel.x >= gridSize || texel.y >= gridSize) return 0;
+	return int(texelFetch(lightGrid, texel, 0).b + 0.5);
+}
+
+// Whether the straight path from a to b, seen from above, crosses no wall. Walls stand on cell edges and run from
+// the floor to the ceiling, so a path between two points in the maze is blocked exactly when its top-down shadow
+// crosses one. The path is followed cell by cell, edge by edge (Amanatides and Woo 1987).
+bool WallFree(vec2 a, vec2 b) {
+	ivec2 cell = ivec2(floor(a / cellSize));
+	ivec2 target = ivec2(floor(b / cellSize));
+	vec2 d = b - a;
+	ivec2 step = ivec2(d.x > 0.0 ? 1 : -1, d.y > 0.0 ? 1 : -1);
+	// How far along the path (0 at a, 1 at b) the next x edge and the next z edge are, and the gap between edges
+	vec2 nextEdge = (vec2(cell) + vec2(greaterThan(d, vec2(0.0)))) * cellSize;
+	vec2 tNext = vec2(d.x != 0.0 ? (nextEdge.x - a.x) / d.x : 2.0, d.y != 0.0 ? (nextEdge.y - a.y) / d.y : 2.0);
+	vec2 tGap = vec2(d.x != 0.0 ? cellSize / abs(d.x) : 2.0, d.y != 0.0 ? cellSize / abs(d.y) : 2.0);
+	for (int i = 0; i < 8 && cell != target; ++i) {
+		if (tNext.x < tNext.y) {
+			// Across an edge of constant x: the west edge of the cell on its east side
+			if ((WallsOf(step.x > 0 ? cell + ivec2(1, 0) : cell) & 1) != 0) return false;
+			cell.x += step.x;
+			tNext.x += tGap.x;
+		} else {
+			// Across an edge of constant z: the north edge of the cell on its south side
+			if ((WallsOf(step.y > 0 ? cell + ivec2(0, 1) : cell) & 2) != 0) return false;
+			cell.y += step.y;
+			tNext.y += tGap.y;
+		}
+	}
+	return true;
+}
+
+// Whether two cells side by side have no wall between them
+bool OpenSide(ivec2 a, ivec2 b) {
+	if (a.y == b.y) return (WallsOf(ivec2(max(a.x, b.x), a.y)) & 1) == 0;    // the west edge of the eastern one
+	return (WallsOf(ivec2(a.x, max(a.y, b.y))) & 2) == 0;                    // the north edge of the southern one
+}
+
+// Whether two cells side by side, or corner to corner, have a way between them that no wall blocks
+bool Open(ivec2 a, ivec2 b) {
+	if (a.x == b.x || a.y == b.y) return OpenSide(a, b);
+	ivec2 viaX = ivec2(b.x, a.y), viaZ = ivec2(a.x, b.y);
+	return (OpenSide(a, viaX) && OpenSide(viaX, b)) || (OpenSide(a, viaZ) && OpenSide(viaZ, b));
+}
+
+// How much of the bounced light reaches a point: the light grid's averages for the four cells nearest to it,
+// blended smoothly so that no steps show at cell edges, but leaving out any cell that a wall cuts off from
+// the point's own cell, so that no light seeps through walls
+float BounceShare(vec3 position) {
+	ivec2 own = ivec2(floor(position.xz / cellSize));
+	vec2 s = position.xz / cellSize - 0.5;    // in cells, measured from the middle of cell (0, 0)
+	ivec2 base = ivec2(floor(s));
+	vec2 f = s - vec2(base);
+	float sum = 0.0, weight = 0.0;
+	for (int j = 0; j < 2; ++j) {
+		for (int i = 0; i < 2; ++i) {
+			ivec2 c = base + ivec2(i, j);
+			ivec2 texel = c - gridCorner;
+			if (texel.x < 0 || texel.y < 0 || texel.x >= gridSize || texel.y >= gridSize) continue;
+			if (c != own && !Open(own, c)) continue;
+			float w = (i == 1 ? f.x : 1.0 - f.x) * (j == 1 ? f.y : 1.0 - f.y);
+			sum += w * texelFetch(lightGrid, texel, 0).a;
+			weight += w;
+		}
+	}
+	return weight > 0.0 ? sum / weight : 0.0;
+}
+
+// The light that reaches a point at `position`, facing N, from the panels around it that no wall hides, as irradiance
 vec3 PanelIrradiance(vec3 position, vec3 N) {
 	ivec2 cell = ivec2(floor(position.xz / cellSize));
 	vec3 irradiance = vec3(0.0);
@@ -60,7 +132,9 @@ vec3 PanelIrradiance(vec3 position, vec3 N) {
 			// at lightRange, so that only nearby panels need to be visited (Karis 2013).
 			float intensity = brightness * panelArea * L.y;
 			float window = clamp(1.0 - pow(distance2 / (lightRange * lightRange), 2.0), 0.0, 1.0);
-			irradiance += panelLight * intensity * NdotL * window * window / (distance2 + 0.25);
+			vec3 E = panelLight * intensity * NdotL * window * window / (distance2 + 0.25);
+			if (max(E.r, max(E.g, E.b)) < 0.002) continue;    // too faint to see: not worth following the path
+			if (WallFree(position.xz, position.xz + toLight.xz)) irradiance += E;
 		}
 	}
 	return irradiance;
@@ -80,8 +154,10 @@ void main() {
 	vec3 N = OctahedralDecode(texture(gNormal, screenUV).xy);
 	vec3 emission = texture(gEmission, screenUV).rgb;
 
+	vec3 bounce = bounceLight * BounceShare(position);
+
 	// Lambert's law: a matt surface sends the light it receives out equally in all directions, albedo / pi of it
-	vec3 colour = albedo / PI * (PanelIrradiance(position, N) + ambient) + emission;
+	vec3 colour = albedo / PI * (PanelIrradiance(position, N) + bounce) + emission;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,
 	// so the edge of the built maze (at least 80 m away) is never seen
