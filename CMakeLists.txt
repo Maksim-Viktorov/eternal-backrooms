@@ -57,3 +57,15 @@ target_link_libraries(lab4_character
 	glfw
 	glad
 )
+
+# Tests: run them with "ctest" in the build folder
+enable_testing()
+add_executable(collision_test
+	tests/collision_test.cpp
+	src/app/player.cpp
+)
+target_include_directories(collision_test PRIVATE src/)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(collision_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME collision COMMAND collision_test)
