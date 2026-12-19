@@ -9,6 +9,8 @@ endif()
 # Prefer the vendor-neutral OpenGL library (GLVND) on Linux; this also answers CMake's policy warning
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
+# Chunks of the maze are built on a worker thread
+find_package(Threads REQUIRED)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -33,7 +35,10 @@ add_executable(backrooms
 	src/app/player.cpp
 	src/render/shader.cpp
 	src/render/texture.cpp
+	src/world/chunk.cpp
+	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
+	src/world/world.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
 target_include_directories(backrooms SYSTEM PRIVATE external/)
@@ -43,6 +48,7 @@ target_link_libraries(backrooms
 	${OPENGL_LIBRARY}
 	glfw
 	glad
+	Threads::Threads
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(backrooms PRIVATE -Wall -Wextra)
