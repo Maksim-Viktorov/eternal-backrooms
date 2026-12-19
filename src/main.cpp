@@ -34,7 +34,8 @@
 //   N                   noclip: fly through walls, floors and ceilings
 //   Esc                 quit
 //
-// Developer option
+// Developer options
+//   --pose name                          start from a named viewpoint (see poses[] below)
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
 
@@ -202,6 +203,26 @@ static std::vector<Rect> TestRoomWalls() {
 	};
 }
 
+// Named viewpoints in the test room, so that a screenshot can be taken again from exactly the same place.
+// The program starts from "start" unless --pose names another.
+struct Pose {
+	const char *name;
+	float x, z;                  // where the player stands, in metres
+	float yawDegrees, pitchDegrees;
+};
+static const Pose poses[] = {
+	{ "start",     -4.2f,  3.2f,   45.0f,  0.0f },    // a corner of the main room, looking at the pillar and the doorway
+	{ "doorway",   -1.0f,  2.0f,   90.0f, -5.0f },    // facing the doorway into the side room
+	{ "side-room",  4.2f, -3.2f, -152.6f,  0.0f },    // in the dark side room, looking back at the doorway
+};
+
+static const Pose *FindPose(const std::string &name) {
+	for (const Pose &pose : poses) {
+		if (name == pose.name) return &pose;
+	}
+	return NULL;
+}
+
 // A wall or pillar: a box standing on the rectangle r, as high as the ceiling.
 // The four sides face outwards, and so does the top (seen only from above the ceiling).
 // The texture repeats every `tile` metres, so all walls share one scale whatever their size.
@@ -248,17 +269,29 @@ static bool SaveScreenshot(const char *path, int width, int height) {
 
 int main(int argc, char **argv)
 {
-	// Developer option: --screenshot file.png [--frames n] (see the top of this file)
+	// Developer options: --pose name, --screenshot file.png [--frames n] (see the top of this file)
+	const Pose *pose = &poses[0];
 	const char *screenshotFile = NULL;
 	int screenshotFrames = 1;
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
-		if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
+		if (arg == "--pose" && i + 1 < argc)
+		{
+			pose = FindPose(argv[++i]);
+			if (pose == NULL)
+			{
+				std::cerr << "Unknown pose " << argv[i] << ". The poses are:";
+				for (const Pose &p : poses) std::cerr << " " << p.name;
+				std::cerr << std::endl;
+				return 1;
+			}
+		}
+		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else
 		{
-			std::cerr << "Usage: backrooms [--screenshot file.png [--frames n]]" << std::endl;
+			std::cerr << "Usage: backrooms [--pose name] [--screenshot file.png [--frames n]]" << std::endl;
 			return 1;
 		}
 	}
@@ -348,9 +381,10 @@ int main(int argc, char **argv)
 	for (const Rect &wall : walls) meshes.push_back(MakeBlock(wall, ceilingHeight, 1.0f, wallpaper));
 	for (Mesh &m : meshes) m.initialize();
 
-	// Start in a corner of the main room, looking across it at the pillar and the doorway
-	player.position = glm::vec3(-4.2f, eyeHeight, 3.2f);
-	camera.yaw = glm::radians(45.0f);
+	// Start from the chosen viewpoint
+	player.position = glm::vec3(pose->x, eyeHeight, pose->z);
+	camera.yaw = glm::radians(pose->yawDegrees);
+	camera.pitch = glm::radians(pose->pitchDegrees);
 
 	// Shadow map: a depth texture attached to a frame buffer object (FBO), as in part A
 	GLuint depthTexture;
