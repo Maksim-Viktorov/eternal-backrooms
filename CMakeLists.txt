@@ -80,6 +80,7 @@ add_test(NAME collision COMMAND collision_test)
 add_executable(world_test
 	tests/world_test.cpp
 	src/world/chunk.cpp
+	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
 )
 target_include_directories(world_test PRIVATE src/)

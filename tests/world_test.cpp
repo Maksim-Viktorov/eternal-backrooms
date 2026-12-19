@@ -2,9 +2,11 @@
 // ctest runs this program: it prints every failed check and exits with 1 if any failed.
 
 #include <world/chunk.h>
+#include <world/chunk_mesh.h>
 #include <world/hash.h>
 #include <app/player.h>    // playerRadius
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -271,6 +273,31 @@ static void TestPillarsInside() {
 	CHECK(inside);
 }
 
+// The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front),
+// none is degenerate, and nothing lies outside the chunk or above the ceiling
+static void TestMesh() {
+	bool facing = true, inside = true;
+	size_t most = 0;
+	for (uint64_t seed = 1; seed <= 10; ++seed) {
+		for (ChunkCoord c : testCoords) {
+			ChunkMesh mesh = BuildChunkMesh(GenerateChunk(seed, c));
+			for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+				const WorldVertex &a = mesh.vertices[mesh.indices[i]], &b = mesh.vertices[mesh.indices[i + 1]], &d = mesh.vertices[mesh.indices[i + 2]];
+				glm::vec3 n = glm::cross(b.position - a.position, d.position - a.position);
+				if (glm::length(n) < 1e-6f || glm::dot(glm::normalize(n), a.normal) < 0.999f) facing = false;
+			}
+			for (const WorldVertex &v : mesh.vertices) {
+				glm::vec3 p = v.position;
+				if (p.x < 0.0f || p.x > chunkSize || p.z < 0.0f || p.z > chunkSize || p.y < 0.0f || p.y > ceilingHeight) inside = false;
+			}
+			most = std::max(most, mesh.vertices.size());
+		}
+	}
+	CHECK(facing);
+	CHECK(inside);
+	std::cout << "The biggest chunk mesh has " << most << " vertices" << std::endl;
+}
+
 // Every zone turns up, the Yellow Rooms most often. Prints each zone's share, and how long a chunk takes to build.
 static void TestZoneShares() {
 	int counts[zoneCount] = {};
@@ -305,6 +332,7 @@ int main() {
 	TestWalkingMatchesLayout();
 	TestShowcaseRoom();
 	TestPillarsInside();
+	TestMesh();
 	TestZoneShares();
 	if (failures == 0) std::cout << "All maze tests passed" << std::endl;
 	return failures == 0 ? 0 : 1;

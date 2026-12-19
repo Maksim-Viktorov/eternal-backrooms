@@ -1,0 +1,160 @@
+#include <world/chunk_mesh.h>
+
+// How many metres one repeat of each material's texture covers on walls, floors and ceilings.
+// Each one divides 40 m, or is a whole number of 0.625 m ceiling tiles, so textures carry on across chunk borders.
+static const float materialRepeat[materialCount] = {
+	1.25f,    // Wallpaper: 8 columns of pattern
+	2.5f,     // Carpet
+	3.75f,    // CeilingTiles: 6 x 6 tiles of 0.625 m, lined up with the cells and the panels
+	1.0f,     // PanelDiffuser: stretched over each panel instead
+	2.5f,     // Concrete
+	1.25f,    // PoolTiles: 8 x 8 tiles of 15.6 cm
+};
+
+// What each zone's walls and floors are made of
+struct ZoneLook {
+	Material walls, floor;
+};
+
+static ZoneLook LookOf(Zone zone) {
+	switch (zone) {
+	case Zone::DarkSector: return { Concrete, Concrete };
+	case Zone::FloodedTiles: return { PoolTiles, PoolTiles };
+	default: return { Wallpaper, Carpet };
+	}
+}
+
+// The six ways a face of an axis-aligned box can face
+enum Facing { MinusX, PlusX, MinusY, PlusY, MinusZ, PlusZ };
+
+// Add one face of the axis-aligned box [lo, hi], facing outwards: two triangles whose corners go counter-clockwise
+// as seen from outside. The texture coordinates come from where the face is in the chunk, so neighbouring faces
+// line up: u runs to the right as you look at the face, and on walls v runs down from the ceiling.
+static void AddFace(ChunkMesh &mesh, glm::vec3 lo, glm::vec3 hi, Facing facing, Material material,
+	glm::vec2 light = glm::vec2(0.0f, -1.0f)) {
+	glm::vec3 c[4];    // bottom-left, bottom-right, top-right, top-left, as seen from outside
+	glm::vec3 normal, right;
+	switch (facing) {
+	case PlusX:
+		c[0] = glm::vec3(hi.x, lo.y, hi.z); c[1] = glm::vec3(hi.x, lo.y, lo.z);
+		c[2] = glm::vec3(hi.x, hi.y, lo.z); c[3] = glm::vec3(hi.x, hi.y, hi.z);
+		normal = glm::vec3(1, 0, 0); right = glm::vec3(0, 0, -1);
+		break;
+	case MinusX:
+		c[0] = glm::vec3(lo.x, lo.y, lo.z); c[1] = glm::vec3(lo.x, lo.y, hi.z);
+		c[2] = glm::vec3(lo.x, hi.y, hi.z); c[3] = glm::vec3(lo.x, hi.y, lo.z);
+		normal = glm::vec3(-1, 0, 0); right = glm::vec3(0, 0, 1);
+		break;
+	case PlusZ:
+		c[0] = glm::vec3(lo.x, lo.y, hi.z); c[1] = glm::vec3(hi.x, lo.y, hi.z);
+		c[2] = glm::vec3(hi.x, hi.y, hi.z); c[3] = glm::vec3(lo.x, hi.y, hi.z);
+		normal = glm::vec3(0, 0, 1); right = glm::vec3(1, 0, 0);
+		break;
+	case MinusZ:
+		c[0] = glm::vec3(hi.x, lo.y, lo.z); c[1] = glm::vec3(lo.x, lo.y, lo.z);
+		c[2] = glm::vec3(lo.x, hi.y, lo.z); c[3] = glm::vec3(hi.x, hi.y, lo.z);
+		normal = glm::vec3(0, 0, -1); right = glm::vec3(-1, 0, 0);
+		break;
+	case PlusY:     // seen from above, with -z at the top
+		c[0] = glm::vec3(lo.x, hi.y, hi.z); c[1] = glm::vec3(hi.x, hi.y, hi.z);
+		c[2] = glm::vec3(hi.x, hi.y, lo.z); c[3] = glm::vec3(lo.x, hi.y, lo.z);
+		normal = glm::vec3(0, 1, 0); right = glm::vec3(1, 0, 0);
+		break;
+	case MinusY:    // seen from below, with -z at the top
+		c[0] = glm::vec3(hi.x, lo.y, hi.z); c[1] = glm::vec3(lo.x, lo.y, hi.z);
+		c[2] = glm::vec3(lo.x, lo.y, lo.z); c[3] = glm::vec3(hi.x, lo.y, lo.z);
+		normal = glm::vec3(0, -1, 0); right = glm::vec3(-1, 0, 0);
+		break;
+	}
+
+	uint32_t first = (uint32_t)mesh.vertices.size();
+	for (int i = 0; i < 4; ++i) {
+		glm::vec2 uv;
+		if (material == PanelDiffuser) {
+			uv = glm::vec2((c[i].x - lo.x) / (hi.x - lo.x), (c[i].z - lo.z) / (hi.z - lo.z));    // the whole image once
+		} else if (normal.y != 0.0f) {
+			uv = glm::vec2(glm::dot(c[i], right), c[i].z) / materialRepeat[material];
+		} else {
+			uv = glm::vec2(glm::dot(c[i], right), ceilingHeight - c[i].y) / materialRepeat[material];
+		}
+		mesh.vertices.push_back({ c[i], normal, uv, (float)material, light });
+	}
+	mesh.indices.insert(mesh.indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
+}
+
+ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
+	ChunkMesh mesh;
+	const int n = chunkCells;
+	const float s = cellSize, t = wallThickness / 2.0f, h = ceilingHeight;
+	ZoneLook look = LookOf(layout.zone);
+
+	// Floor: one quad under the whole chunk; the walls stand on it
+	AddFace(mesh, glm::vec3(0.0f), glm::vec3(chunkSize, 0.0f, chunkSize), PlusY, look.floor);
+
+	// Ceiling: every cell is cut into the same 3 x 3 pieces, the middle one being the panel's place.
+	// As all cells are cut alike, neighbouring pieces always share their corners, so no cracks can open between them.
+	// The panel is 1.25 m x 0.625 m, two ceiling tiles, lined up with the tile grid.
+	const float cutX[4] = { 0.0f, 0.625f, 1.875f, s };
+	const float cutZ[4] = { 0.0f, 0.625f, 1.25f, s };
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			Light light = layout.light[z][x];
+			for (int j = 0; j < 3; ++j) {
+				for (int i = 0; i < 3; ++i) {
+					glm::vec3 lo(x * s + cutX[i], h, z * s + cutZ[j]), hi(x * s + cutX[i + 1], h, z * s + cutZ[j + 1]);
+					if (i == 1 && j == 1 && light != Light::None) {
+						float brightness = light == Light::Off ? 0.0f : 1.0f;
+						float flicker = light == Light::Flickering ? layout.flicker[z][x] / 256.0f : -1.0f;
+						AddFace(mesh, lo, hi, MinusY, PanelDiffuser, glm::vec2(brightness, flicker));
+					} else {
+						AddFace(mesh, lo, hi, MinusY, CeilingTiles);
+					}
+				}
+			}
+		}
+	}
+
+	// Walls: each wall edge is a box between the posts at its two ends, as thick as a wall.
+	// Of a border wall, only the half on this chunk's side is built; the neighbour builds the other half.
+	// The top is drawn too, for the map view from above; from inside, the ceiling hides it.
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x <= n; ++x) {
+			if (!layout.wallX[z][x]) continue;
+			glm::vec3 lo(glm::max(x * s - t, 0.0f), 0.0f, z * s + t), hi(glm::min(x * s + t, chunkSize), h, (z + 1) * s - t);
+			if (x > 0) AddFace(mesh, lo, hi, MinusX, look.walls);
+			if (x < n) AddFace(mesh, lo, hi, PlusX, look.walls);
+			AddFace(mesh, lo, hi, PlusY, look.walls);
+		}
+	}
+	for (int z = 0; z <= n; ++z) {
+		for (int x = 0; x < n; ++x) {
+			if (!layout.wallZ[z][x]) continue;
+			glm::vec3 lo(x * s + t, 0.0f, glm::max(z * s - t, 0.0f)), hi((x + 1) * s - t, h, glm::min(z * s + t, chunkSize));
+			if (z > 0) AddFace(mesh, lo, hi, MinusZ, look.walls);
+			if (z < n) AddFace(mesh, lo, hi, PlusZ, look.walls);
+			AddFace(mesh, lo, hi, PlusY, look.walls);
+		}
+	}
+
+	// Posts: a side of a post shows where no wall edge joins it there, unless it lies on the chunk's border
+	for (int z = 0; z <= n; ++z) {
+		for (int x = 0; x <= n; ++x) {
+			if (!PostAt(layout, x, z)) continue;
+			glm::vec3 lo(glm::max(x * s - t, 0.0f), 0.0f, glm::max(z * s - t, 0.0f));
+			glm::vec3 hi(glm::min(x * s + t, chunkSize), h, glm::min(z * s + t, chunkSize));
+			if (x > 0 && !layout.wallZ[z][x - 1]) AddFace(mesh, lo, hi, MinusX, look.walls);
+			if (x < n && !layout.wallZ[z][x]) AddFace(mesh, lo, hi, PlusX, look.walls);
+			if (z > 0 && !layout.wallX[z - 1][x]) AddFace(mesh, lo, hi, MinusZ, look.walls);
+			if (z < n && !layout.wallX[z][x]) AddFace(mesh, lo, hi, PlusZ, look.walls);
+			AddFace(mesh, lo, hi, PlusY, look.walls);
+		}
+	}
+
+	// Pillars
+	for (const glm::ivec2 &p : layout.pillars) {
+		glm::vec3 half(pillarSize / 2.0f, 0.0f, pillarSize / 2.0f);
+		glm::vec3 lo = glm::vec3(p.x * s, 0.0f, p.y * s) - half, hi = glm::vec3(p.x * s, h, p.y * s) + half;
+		for (Facing f : { MinusX, PlusX, MinusZ, PlusZ, PlusY }) AddFace(mesh, lo, hi, f, look.walls);
+	}
+	return mesh;
+}
