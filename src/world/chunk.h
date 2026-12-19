@@ -1,0 +1,77 @@
+#pragma once
+
+#include <world/collision.h>
+
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <vector>
+
+// The maze: an endless grid of chunks, each 16 x 16 cells, built from the seed alone.
+//
+// A cell is 2.5 m square. Walls stand on the edges between cells, so an edge either has a wall or not,
+// and a doorway is simply an edge without one. Walls, posts and pillars all go from the floor to the ceiling.
+// Every random choice comes from a hash of the seed and coordinates (world/hash.h),
+// so a chunk comes out exactly the same every time it is built.
+
+const int chunkCells = 16;
+const float cellSize = 2.5f;                       // metres
+const float chunkSize = chunkCells * cellSize;     // 40 m
+const float wallThickness = 0.12f;
+const float ceilingHeight = 2.7f;
+const float pillarSize = 0.6f;
+
+// A chunk's place in the grid. The coordinates are 64-bit, so the maze reaches 3.7 x 10^20 m in every direction.
+struct ChunkCoord {
+	int64_t x = 0;
+	int64_t z = 0;
+};
+inline bool operator==(ChunkCoord a, ChunkCoord b) { return a.x == b.x && a.z == b.z; }
+inline bool operator!=(ChunkCoord a, ChunkCoord b) { return !(a == b); }
+inline bool operator<(ChunkCoord a, ChunkCoord b) { return a.x < b.x || (a.x == b.x && a.z < b.z); }
+
+enum class Zone : uint8_t { YellowRooms, PillarHall, Overgrowth, DarkSector, FloodedTiles };
+const int zoneCount = 5;
+const char *ZoneName(Zone zone);
+
+// The zone of a chunk. Zones come from slowly changing noise, so each one spans several chunks.
+Zone ZoneAt(uint64_t seed, ChunkCoord coord);
+
+// A cell's ceiling panel
+enum class Light : uint8_t { None, On, Flickering, Off };
+
+struct ChunkLayout {
+	ChunkCoord coord;
+	Zone zone = Zone::YellowRooms;
+
+	// Walls on cell edges, true where there is a wall.
+	// wallX[z][x]: the edge at x = 0..16 (counted in cells) beside cell row z. It runs along z.
+	// wallZ[z][x]: the edge at z = 0..16 beside cell column x. It runs along x.
+	// The edges at 0 and 16 are the chunk's borders, and the neighbouring chunk has the same ones.
+	bool wallX[chunkCells][chunkCells + 1] = {};
+	bool wallZ[chunkCells + 1][chunkCells] = {};
+
+	// Whether a post stands at each corner of the chunk: cornerPost[z][x], where 0 is the low side and 1 the high side.
+	// It can depend on walls of the other three chunks at that corner, so the generator works it out separately.
+	bool cornerPost[2][2] = {};
+
+	// Square pillars, at cell corners: (x, z) counted in cells
+	std::vector<glm::ivec2> pillars;
+
+	// Each cell's ceiling panel, and the pattern a flickering one follows
+	Light light[chunkCells][chunkCells] = {};
+	uint8_t flicker[chunkCells][chunkCells] = {};
+};
+
+// Build a chunk from the seed and its coordinates
+ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord);
+
+// The spawn chunk (0, 0) always has a showcase room in this corner: cells [0, 4) x [0, 4)
+const int showcaseCells = 4;
+
+// Whether a post stands at the cell corner (x, z), where x and z are 0..16.
+// A post is the short square column that closes a wall's end, or fills the corner where walls meet.
+bool PostAt(const ChunkLayout &layout, int x, int z);
+
+// The chunk's walls, posts and pillars as rectangles for collision, in metres from the chunk's corner.
+// They cover exactly what the chunk's mesh draws, and nothing outside the chunk.
+std::vector<Rect> ChunkWalls(const ChunkLayout &layout);

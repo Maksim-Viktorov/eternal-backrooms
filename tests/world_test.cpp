@@ -1,0 +1,311 @@
+// Tests for the maze generator (src/world/hash.h and src/world/chunk.cpp).
+// ctest runs this program: it prints every failed check and exits with 1 if any failed.
+
+#include <world/chunk.h>
+#include <world/hash.h>
+#include <app/player.h>    // playerRadius
+
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
+static int failures = 0;
+
+// Not assert(), because the Release build turns assert() off
+#define CHECK(condition) \
+	do { \
+		if (!(condition)) { \
+			std::cerr << __FILE__ << ":" << __LINE__ << ": failed: " #condition << std::endl; \
+			++failures; \
+		} \
+	} while (0)
+
+// Chunks near the start, with negative coordinates, a teleport away (25,000 chunks is 1,000,000 m) and very far away
+static const ChunkCoord testCoords[] = {
+	{ 0, 0 }, { 1, 0 }, { -1, -1 }, { -7, 3 }, { 25000, 0 }, { 25000, -1 }, { 1000000000000000LL, -999999999999LL },
+};
+
+static bool SameLayout(const ChunkLayout &a, const ChunkLayout &b) {
+	return a.coord == b.coord && a.zone == b.zone
+		&& std::memcmp(a.wallX, b.wallX, sizeof a.wallX) == 0
+		&& std::memcmp(a.wallZ, b.wallZ, sizeof a.wallZ) == 0
+		&& std::memcmp(a.cornerPost, b.cornerPost, sizeof a.cornerPost) == 0
+		&& std::memcmp(a.light, b.light, sizeof a.light) == 0
+		&& std::memcmp(a.flicker, b.flicker, sizeof a.flicker) == 0
+		&& a.pillars == b.pillars;
+}
+
+// Rounding down also for negative numbers, and value noise that stays in [0, 1) and changes gradually
+static void TestHashAndNoise() {
+	CHECK(FloorDiv(7, 4) == 1);
+	CHECK(FloorDiv(-1, 4) == -1);
+	CHECK(FloorDiv(-4, 4) == -1);
+	CHECK(FloorDiv(-5, 4) == -2);
+	CHECK(Hash(1, 2, 3, Purpose::Rooms) != Hash(1, 3, 2, Purpose::Rooms));
+	CHECK(Hash(1, 2, 3, Purpose::Rooms) != Hash(1, 2, 3, Purpose::Lights));
+	bool inRange = true, gradual = true;
+	for (int64_t x = -50; x < 50; ++x) {
+		float a = ValueNoise(7, x, 5, 3, Purpose::ZoneGrowth);
+		float b = ValueNoise(7, x + 1, 5, 3, Purpose::ZoneGrowth);
+		if (a < 0.0f || a >= 1.0f) inRange = false;
+		if (std::abs(b - a) > 0.75f) gradual = false;    // one step is at most 3/4 of the way between two lattice values
+	}
+	CHECK(inRange);
+	CHECK(gradual);
+}
+
+// The same seed and coordinates always give the same chunk
+static void TestDeterminism() {
+	for (uint64_t seed = 1; seed <= 50; ++seed) {
+		for (ChunkCoord c : testCoords) CHECK(SameLayout(GenerateChunk(seed, c), GenerateChunk(seed, c)));
+	}
+	// A different seed gives a different chunk
+	CHECK(!SameLayout(GenerateChunk(1, { 3, 3 }), GenerateChunk(2, { 3, 3 })));
+}
+
+// Neighbouring chunks build the same wall along their shared border, and agree about the posts at shared corners
+static void TestBordersMatch() {
+	const int n = chunkCells;
+	bool bordersMatch = true, cornersMatch = true;
+	for (uint64_t seed = 1; seed <= 200; ++seed) {
+		for (ChunkCoord c : testCoords) {
+			ChunkLayout a = GenerateChunk(seed, c);
+			ChunkLayout east = GenerateChunk(seed, { c.x + 1, c.z });
+			ChunkLayout south = GenerateChunk(seed, { c.x, c.z + 1 });
+			ChunkLayout southEast = GenerateChunk(seed, { c.x + 1, c.z + 1 });
+			for (int i = 0; i < n; ++i) {
+				if (a.wallX[i][n] != east.wallX[i][0]) bordersMatch = false;
+				if (a.wallZ[n][i] != south.wallZ[0][i]) bordersMatch = false;
+			}
+			bool shared = a.cornerPost[1][1];
+			if (east.cornerPost[1][0] != shared || south.cornerPost[0][1] != shared || southEast.cornerPost[0][0] != shared) cornersMatch = false;
+			if (a.cornerPost[0][1] != east.cornerPost[0][0] || a.cornerPost[1][0] != south.cornerPost[0][0]) cornersMatch = false;
+		}
+	}
+	CHECK(bordersMatch);
+	CHECK(cornersMatch);
+}
+
+// A border is open only between two pillar halls. Otherwise its first and last cells have walls,
+// and it has at least two doorways, never side by side.
+static void TestBorderRules() {
+	const int n = chunkCells;
+	bool ok = true;
+	int openBorders = 0;
+	for (uint64_t seed = 1; seed <= 100; ++seed) {
+		for (int64_t x = -6; x <= 6; ++x) {
+			for (int64_t z = -6; z <= 6; ++z) {
+				ChunkLayout a = GenerateChunk(seed, { x, z });
+				bool hall = a.zone == Zone::PillarHall && ZoneAt(seed, { x - 1, z }) == Zone::PillarHall;
+				int doorways = 0;
+				bool sideBySide = false;
+				for (int i = 0; i < n; ++i) {
+					if (!a.wallX[i][0]) ++doorways;
+					if (i > 0 && !a.wallX[i][0] && !a.wallX[i - 1][0]) sideBySide = true;
+				}
+				if (hall) {
+					++openBorders;
+					if (doorways != n) ok = false;
+				} else if (a.wallX[0][0] == false || a.wallX[n - 1][0] == false || doorways < 2 || sideBySide) {
+					ok = false;
+				}
+			}
+		}
+	}
+	CHECK(ok);
+	CHECK(openBorders > 0);    // the test did see some open borders
+}
+
+// Every cell of a 7 x 7 block of chunks can be reached from every other, for 1,000 seeds.
+// (The maze is connected everywhere: each chunk is connected inside, and every border has a doorway.)
+static void TestReachability() {
+	const int n = chunkCells, blocks = 7, size = blocks * n;
+	int unreachableSeeds = 0;
+	std::vector<ChunkLayout> chunks(blocks * blocks);
+	std::vector<char> seen(size * size);
+	std::vector<int> stack;
+	for (uint64_t seed = 1; seed <= 1000; ++seed) {
+		for (int bz = 0; bz < blocks; ++bz) {
+			for (int bx = 0; bx < blocks; ++bx) chunks[bz * blocks + bx] = GenerateChunk(seed, { bx - 3, bz - 3 });
+		}
+		// Flood fill over cells, from the first cell. A step to the next cell needs the edge between them to be open.
+		std::fill(seen.begin(), seen.end(), 0);
+		stack.assign(1, 0);
+		seen[0] = 1;
+		int reached = 1;
+		while (!stack.empty()) {
+			int cell = stack.back();
+			stack.pop_back();
+			int gx = cell % size, gz = cell / size;
+			const ChunkLayout &c = chunks[(gz / n) * blocks + gx / n];
+			int x = gx % n, z = gz % n;
+			int next[4] = { -1, -1, -1, -1 };
+			if (gx + 1 < size && !c.wallX[z][x + 1]) next[0] = cell + 1;
+			if (gx > 0 && !c.wallX[z][x]) next[1] = cell - 1;
+			if (gz + 1 < size && !c.wallZ[z + 1][x]) next[2] = cell + size;
+			if (gz > 0 && !c.wallZ[z][x]) next[3] = cell - size;
+			for (int k = 0; k < 4; ++k) {
+				if (next[k] >= 0 && !seen[next[k]]) {
+					seen[next[k]] = 1;
+					++reached;
+					stack.push_back(next[k]);
+				}
+			}
+		}
+		if (reached != size * size) ++unreachableSeeds;
+	}
+	CHECK(unreachableSeeds == 0);
+}
+
+// The walls of a 2 x 2 block of chunks, in metres from the block's corner
+static std::vector<Rect> BlockWalls(const ChunkLayout chunks[2][2]) {
+	std::vector<Rect> walls;
+	for (int bz = 0; bz < 2; ++bz) {
+		for (int bx = 0; bx < 2; ++bx) {
+			glm::vec2 offset(bx * chunkSize, bz * chunkSize);
+			for (Rect r : ChunkWalls(chunks[bz][bx])) walls.push_back({ r.min + offset, r.max + offset });
+		}
+	}
+	return walls;
+}
+
+// The collision rectangles match the layout: a player walking straight from the middle of a cell to the middle
+// of the next one gets there exactly when the edge between them is open, also across chunk borders and between pillars.
+// And the middle of every cell is free, so a teleport can always land there.
+static void TestWalkingMatchesLayout() {
+	const int n = chunkCells, size = 2 * n;
+	int walks = 0, wrongOpen = 0, wrongClosed = 0, blockedCentres = 0;
+	bool sawPillars = false;
+	for (uint64_t seed = 1; seed <= 12; ++seed) {
+		for (ChunkCoord origin : { ChunkCoord{ -1, -1 }, ChunkCoord{ 4, 9 }, ChunkCoord{ 25000, 0 } }) {
+			ChunkLayout chunks[2][2];
+			for (int bz = 0; bz < 2; ++bz) {
+				for (int bx = 0; bx < 2; ++bx) {
+					chunks[bz][bx] = GenerateChunk(seed, { origin.x + bx, origin.z + bz });
+					if (!chunks[bz][bx].pillars.empty()) sawPillars = true;
+				}
+			}
+			std::vector<Rect> walls = BlockWalls(chunks);
+			for (int gz = 0; gz < size; ++gz) {
+				for (int gx = 0; gx < size; ++gx) {
+					const ChunkLayout &c = chunks[gz / n][gx / n];
+					int x = gx % n, z = gz % n;
+					glm::vec2 centre((gx + 0.5f) * cellSize, (gz + 0.5f) * cellSize);
+					for (const Rect &r : walls) {
+						if (glm::length(centre - glm::clamp(centre, r.min, r.max)) < playerRadius) ++blockedCentres;
+					}
+					// Walk to the next cell in +x and in +z
+					for (int dir = 0; dir < 2; ++dir) {
+						if ((dir == 0 && gx + 1 >= size) || (dir == 1 && gz + 1 >= size)) continue;
+						bool open = dir == 0 ? !c.wallX[z][x + 1] : !c.wallZ[z + 1][x];
+						glm::vec2 step = dir == 0 ? glm::vec2(cellSize, 0.0f) : glm::vec2(0.0f, cellSize);
+						// Only the walls near the path, so the test runs quickly
+						std::vector<Rect> near;
+						for (const Rect &r : walls) {
+							glm::vec2 mid = centre + 0.5f * step;
+							if (glm::length(mid - glm::clamp(mid, r.min, r.max)) < 2.0f) near.push_back(r);
+						}
+						glm::vec2 p = centre;
+						MoveCircle(p, step, playerRadius, near);
+						bool arrived = glm::length(p - (centre + step)) < 1e-3f;
+						if (open && !arrived) ++wrongOpen;
+						if (!open && glm::length(p - centre) > 0.5f * cellSize) ++wrongClosed;
+						++walks;
+					}
+				}
+			}
+		}
+	}
+	CHECK(sawPillars);
+	CHECK(walks > 10000);
+	CHECK(wrongOpen == 0);
+	CHECK(wrongClosed == 0);
+	CHECK(blockedCentres == 0);
+	if (wrongOpen || wrongClosed) std::cerr << "  walks through open edges that stopped: " << wrongOpen
+		<< ", through walls: " << wrongClosed << std::endl;
+}
+
+// The spawn chunk always has the showcase room in its corner: empty inside, every panel working, and its two
+// inner walls keep the one or two doorways they were built with (no more, because loops never take its walls out)
+static void TestShowcaseRoom() {
+	const int s = showcaseCells;
+	bool yellow = true, empty = true, working = true, walled = true;
+	for (uint64_t seed = 1; seed <= 1000; ++seed) {
+		ChunkLayout c = GenerateChunk(seed, { 0, 0 });
+		if (c.zone != Zone::YellowRooms) yellow = false;
+		int eastDoorways = 0, southDoorways = 0;
+		for (int i = 0; i < s; ++i) {
+			for (int j = 1; j < s; ++j) {
+				if (c.wallX[i][j] || c.wallZ[j][i]) empty = false;
+			}
+			for (int j = 0; j < s; ++j) {
+				if (c.light[i][j] == Light::Flickering || c.light[i][j] == Light::Off) working = false;
+			}
+			if (!c.wallX[i][s]) ++eastDoorways;
+			if (!c.wallZ[s][i]) ++southDoorways;
+		}
+		if (eastDoorways > 2 || southDoorways < 1 || southDoorways > 2) walled = false;
+	}
+	CHECK(yellow);
+	CHECK(empty);
+	CHECK(working);
+	CHECK(walled);
+}
+
+// Pillars stand only at inside cell corners, never on a border, so no pillar is cut in two by a chunk edge
+static void TestPillarsInside() {
+	bool inside = true;
+	int pillars = 0;
+	for (uint64_t seed = 1; seed <= 20; ++seed) {
+		for (int64_t z = -5; z <= 5; ++z) {
+			for (int64_t x = -5; x <= 5; ++x) {
+				for (const glm::ivec2 &p : GenerateChunk(seed, { x, z }).pillars) {
+					++pillars;
+					if (p.x < 1 || p.x > chunkCells - 1 || p.y < 1 || p.y > chunkCells - 1) inside = false;
+				}
+			}
+		}
+	}
+	CHECK(pillars > 0);
+	CHECK(inside);
+}
+
+// Every zone turns up, the Yellow Rooms most often. Prints each zone's share, and how long a chunk takes to build.
+static void TestZoneShares() {
+	int counts[zoneCount] = {};
+	int total = 0;
+	for (uint64_t seed = 1; seed <= 4; ++seed) {
+		for (int64_t z = -50; z < 50; ++z) {
+			for (int64_t x = -50; x < 50; ++x) {
+				++counts[(int)ZoneAt(seed, { x, z })];
+				++total;
+			}
+		}
+	}
+	std::cout << "Zone shares over " << total << " chunks:";
+	for (int i = 0; i < zoneCount; ++i) std::cout << " " << ZoneName((Zone)i) << " " << (100 * counts[i] / total) << "%";
+	std::cout << std::endl;
+	for (int i = 0; i < zoneCount; ++i) CHECK(counts[i] > total / 50);    // every zone at least 2%
+	for (int i = 1; i < zoneCount; ++i) CHECK(counts[0] > counts[i]);
+
+	auto start = std::chrono::steady_clock::now();
+	const int built = 2000;
+	for (int i = 0; i < built; ++i) GenerateChunk(9, { i % 50, i / 50 });
+	double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / built;
+	std::cout << "Building one chunk's layout takes " << us << " microseconds" << std::endl;
+}
+
+int main() {
+	TestHashAndNoise();
+	TestDeterminism();
+	TestBordersMatch();
+	TestBorderRules();
+	TestReachability();
+	TestWalkingMatchesLayout();
+	TestShowcaseRoom();
+	TestPillarsInside();
+	TestZoneShares();
+	if (failures == 0) std::cout << "All maze tests passed" << std::endl;
+	return failures == 0 ? 0 : 1;
+}

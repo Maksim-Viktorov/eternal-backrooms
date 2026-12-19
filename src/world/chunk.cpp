@@ -1,0 +1,298 @@
+#include <world/chunk.h>
+#include <world/hash.h>
+
+#include <algorithm>
+
+const char *ZoneName(Zone zone) {
+	switch (zone) {
+	case Zone::YellowRooms: return "Yellow Rooms";
+	case Zone::PillarHall: return "Pillar Hall";
+	case Zone::Overgrowth: return "Overgrowth";
+	case Zone::DarkSector: return "Dark Sector";
+	case Zone::FloodedTiles: return "Flooded Tiles";
+	}
+	return "?";
+}
+
+Zone ZoneAt(uint64_t seed, ChunkCoord c) {
+	// The spawn chunk is always in the Yellow Rooms, around the showcase room
+	if (c.x == 0 && c.z == 0) return Zone::YellowRooms;
+
+	// Three independent noise fields, so that zones meet each other in any order
+	float water = ValueNoise(seed, c.x, c.z, 5, Purpose::ZoneWater);
+	float darkness = ValueNoise(seed, c.x, c.z, 4, Purpose::ZoneDarkness);
+	float growth = ValueNoise(seed, c.x, c.z, 3, Purpose::ZoneGrowth);
+	if (water > 0.80f) return Zone::FloodedTiles;
+	if (darkness > 0.70f) return Zone::DarkSector;
+	if (growth > 0.68f) return Zone::Overgrowth;
+	if (growth < 0.30f) return Zone::PillarHall;
+	return Zone::YellowRooms;
+}
+
+// The doorways of one chunk border (open[i] is true where cell i along it has no wall).
+// They come from the border's own hash, so the chunks on both sides build the same wall.
+static void Doorways(uint64_t seed, ChunkCoord low, ChunkCoord high, Purpose purpose, bool open[chunkCells]) {
+	// Between two pillar halls there is no wall at all, so the hall goes on across the border
+	bool hall = ZoneAt(seed, low) == Zone::PillarHall && ZoneAt(seed, high) == Zone::PillarHall;
+	for (int i = 0; i < chunkCells; ++i) open[i] = hall;
+	if (hall) return;
+
+	// Otherwise two to four doorways, each one cell wide, never side by side, and never in the first or last cell.
+	// So every post on the border has a border wall beside it, and the chunk's corners always have walls.
+	Rng rng(Hash(seed, high.x, high.z, purpose));
+	std::vector<int> candidates;
+	for (int i = 1; i < chunkCells - 1; ++i) candidates.push_back(i);
+	int doorways = 2 + rng.below(3);
+	for (int d = 0; d < doorways && !candidates.empty(); ++d) {
+		int i = candidates[rng.below((int)candidates.size())];
+		open[i] = true;
+		candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+			[i](int c) { return c >= i - 1 && c <= i + 1; }), candidates.end());
+	}
+}
+
+// The border at x = x * 40 m, between chunks (x - 1, z) and (x, z). Its cells run along z.
+static void BorderX(uint64_t seed, int64_t x, int64_t z, bool open[chunkCells]) {
+	Doorways(seed, ChunkCoord{ x - 1, z }, ChunkCoord{ x, z }, Purpose::BorderX, open);
+}
+
+// The border at z = z * 40 m, between chunks (x, z - 1) and (x, z). Its cells run along x.
+static void BorderZ(uint64_t seed, int64_t x, int64_t z, bool open[chunkCells]) {
+	Doorways(seed, ChunkCoord{ x, z - 1 }, ChunkCoord{ x, z }, Purpose::BorderZ, open);
+}
+
+// How rooms are cut in each zone, counted in cells
+struct RoomRules {
+	int maxRoom;            // rooms are at most this long on each side (corridors can be longer)
+	float stopChance;       // the chance that a region of room size is not divided any further
+	float corridorChance;   // the chance that a split cuts off a corridor one cell wide
+	float loopChance;       // the chance that a wall edge is taken out afterwards, to make loops
+};
+
+static RoomRules RulesFor(Zone zone) {
+	switch (zone) {
+	case Zone::DarkSector:   return { 3, 0.4f, 0.35f, 0.06f };    // tight and maze-like
+	case Zone::Overgrowth:   return { 7, 0.5f, 0.10f, 0.15f };    // big rooms, room for plants
+	case Zone::FloodedTiles: return { 8, 0.6f, 0.10f, 0.12f };    // halls
+	default:                 return { 5, 0.5f, 0.20f, 0.10f };
+	}
+}
+
+struct CellRect {
+	int x0, z0, x1, z1;    // cells [x0, x1) x [z0, z1)
+};
+
+// A wall along z at x = at, from z0 to z1, with one or two doorways
+static void AddWallX(ChunkLayout &layout, Rng &rng, int at, int z0, int z1) {
+	for (int z = z0; z < z1; ++z) layout.wallX[z][at] = true;
+	int doorways = (z1 - z0 >= 4 && rng.chance(0.5f)) ? 2 : 1;
+	for (int d = 0; d < doorways; ++d) layout.wallX[z0 + rng.below(z1 - z0)][at] = false;
+}
+
+// A wall along x at z = at, from x0 to x1, with one or two doorways
+static void AddWallZ(ChunkLayout &layout, Rng &rng, int at, int x0, int x1) {
+	for (int x = x0; x < x1; ++x) layout.wallZ[at][x] = true;
+	int doorways = (x1 - x0 >= 4 && rng.chance(0.5f)) ? 2 : 1;
+	for (int d = 0; d < doorways; ++d) layout.wallZ[at][x0 + rng.below(x1 - x0)] = false;
+}
+
+// Recursive division (Buck 2015): split the region with a wall that has a doorway, then split both sides again,
+// until the pieces are room-sized. Each wall keeps a doorway, so the two sides always stay connected.
+static void Divide(ChunkLayout &layout, Rng &rng, const RoomRules &rules, CellRect r, std::vector<CellRect> &rooms) {
+	int w = r.x1 - r.x0, h = r.z1 - r.z0;
+	bool corridor = w == 1 || h == 1;    // a corridor one cell wide stays whole, however long it is
+	bool roomSized = w <= rules.maxRoom && h <= rules.maxRoom;
+	if (corridor || (roomSized && rng.chance(rules.stopChance))) {
+		rooms.push_back(r);
+		return;
+	}
+
+	// Split across the longer side, either way if the region is square
+	bool wallAlongZ = w > h || (w == h && rng.chance(0.5f));
+	int length = wallAlongZ ? w : h;
+	int at;    // cells on the low side of the new wall
+	if (length >= 3 && rng.chance(rules.corridorChance)) at = rng.chance(0.5f) ? 1 : length - 1;
+	else at = 1 + rng.below(length - 1);
+
+	if (wallAlongZ) {
+		AddWallX(layout, rng, r.x0 + at, r.z0, r.z1);
+		Divide(layout, rng, rules, { r.x0, r.z0, r.x0 + at, r.z1 }, rooms);
+		Divide(layout, rng, rules, { r.x0 + at, r.z0, r.x1, r.z1 }, rooms);
+	} else {
+		AddWallZ(layout, rng, r.z0 + at, r.x0, r.x1);
+		Divide(layout, rng, rules, { r.x0, r.z0, r.x1, r.z0 + at }, rooms);
+		Divide(layout, rng, rules, { r.x0, r.z0 + at, r.x1, r.z1 }, rooms);
+	}
+}
+
+static Light PanelState(Rng &rng, Zone zone) {
+	float r = rng.uniform();
+	if (zone == Zone::DarkSector) return r < 0.12f ? Light::On : (r < 0.30f ? Light::Flickering : Light::Off);
+	return r < 0.86f ? Light::On : (r < 0.93f ? Light::Flickering : Light::Off);
+}
+
+ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
+	ChunkLayout layout;
+	layout.coord = coord;
+	layout.zone = ZoneAt(seed, coord);
+	const int n = chunkCells;
+
+	// 1. The four borders, shared with the neighbours
+	bool open[chunkCells];
+	BorderX(seed, coord.x, coord.z, open);
+	for (int i = 0; i < n; ++i) layout.wallX[i][0] = !open[i];
+	BorderX(seed, coord.x + 1, coord.z, open);
+	for (int i = 0; i < n; ++i) layout.wallX[i][n] = !open[i];
+	BorderZ(seed, coord.x, coord.z, open);
+	for (int i = 0; i < n; ++i) layout.wallZ[0][i] = !open[i];
+	BorderZ(seed, coord.x, coord.z + 1, open);
+	for (int i = 0; i < n; ++i) layout.wallZ[n][i] = !open[i];
+
+	// 2. The inside: pillars in a pillar hall, rooms everywhere else
+	std::vector<CellRect> rooms;
+	bool spawn = coord.x == 0 && coord.z == 0;
+	if (layout.zone == Zone::PillarHall) {
+		// Pillars at every second cell corner, 5 m apart. The odd corners are never on a border,
+		// and the pattern carries on evenly into a neighbouring hall.
+		Rng rng(Hash(seed, coord.x, coord.z, Purpose::Pillars));
+		for (int z = 1; z < n; z += 2) {
+			for (int x = 1; x < n; x += 2) {
+				if (rng.chance(0.92f)) layout.pillars.push_back(glm::ivec2(x, z));
+			}
+		}
+		rooms.push_back({ 0, 0, n, n });
+	} else {
+		Rng rng(Hash(seed, coord.x, coord.z, Purpose::Rooms));
+		RoomRules rules = RulesFor(layout.zone);
+		if (spawn) {
+			// Two fixed walls cut off the showcase room in the corner, then the rest is divided as usual
+			const int s = showcaseCells;
+			AddWallX(layout, rng, s, 0, n);
+			AddWallZ(layout, rng, s, 0, s);
+			rooms.push_back({ 0, 0, s, s });
+			Divide(layout, rng, rules, { 0, s, s, n }, rooms);
+			Divide(layout, rng, rules, { s, 0, n, n }, rooms);
+		} else {
+			Divide(layout, rng, rules, { 0, 0, n, n }, rooms);
+		}
+
+		// 3. Take out a few inside walls, so that there are loops: the Backrooms should not feel like a tree.
+		// The showcase room keeps its walls.
+		Rng loops(Hash(seed, coord.x, coord.z, Purpose::Loops));
+		for (int z = 0; z < n; ++z) {
+			for (int x = 1; x < n; ++x) {
+				bool showcase = spawn && x == showcaseCells && z < showcaseCells;
+				if (layout.wallX[z][x] && !showcase && loops.chance(rules.loopChance)) layout.wallX[z][x] = false;
+			}
+		}
+		for (int z = 1; z < n; ++z) {
+			for (int x = 0; x < n; ++x) {
+				bool showcase = spawn && z == showcaseCells && x < showcaseCells;
+				if (layout.wallZ[z][x] && !showcase && loops.chance(rules.loopChance)) layout.wallZ[z][x] = false;
+			}
+		}
+	}
+
+	// 4. Ceiling panels: one in every cell, or in every second cell of a large room
+	Rng lights(Hash(seed, coord.x, coord.z, Purpose::Lights));
+	for (const CellRect &r : rooms) {
+		bool large = (r.x1 - r.x0) * (r.z1 - r.z0) >= 12;
+		for (int z = r.z0; z < r.z1; ++z) {
+			for (int x = r.x0; x < r.x1; ++x) {
+				if (large && (x + z) % 2 != 0) continue;
+				layout.light[z][x] = PanelState(lights, layout.zone);
+				layout.flicker[z][x] = (uint8_t)lights.below(256);
+			}
+		}
+	}
+	if (spawn) {
+		// The showcase room's panels always work
+		for (int z = 0; z < showcaseCells; ++z) {
+			for (int x = 0; x < showcaseCells; ++x) {
+				if (layout.light[z][x] != Light::None) layout.light[z][x] = Light::On;
+			}
+		}
+	}
+
+	// 5. The posts at the chunk's corners: a post stands where any of the four edges meeting there has a wall.
+	// Two of those edges belong to the borders of neighbouring chunks, so their borders are worked out too.
+	bool a[chunkCells], b[chunkCells];
+	BorderX(seed, coord.x, coord.z - 1, a);        // low x, low z
+	BorderZ(seed, coord.x - 1, coord.z, b);
+	layout.cornerPost[0][0] = layout.wallX[0][0] || layout.wallZ[0][0] || !a[n - 1] || !b[n - 1];
+	BorderX(seed, coord.x + 1, coord.z - 1, a);    // high x, low z
+	BorderZ(seed, coord.x + 1, coord.z, b);
+	layout.cornerPost[0][1] = layout.wallX[0][n] || layout.wallZ[0][n - 1] || !a[n - 1] || !b[0];
+	BorderX(seed, coord.x, coord.z + 1, a);        // low x, high z
+	BorderZ(seed, coord.x - 1, coord.z + 1, b);
+	layout.cornerPost[1][0] = layout.wallX[n - 1][0] || layout.wallZ[n][0] || !a[0] || !b[n - 1];
+	BorderX(seed, coord.x + 1, coord.z + 1, a);    // high x, high z
+	BorderZ(seed, coord.x + 1, coord.z + 1, b);
+	layout.cornerPost[1][1] = layout.wallX[n - 1][n] || layout.wallZ[n][n - 1] || !a[0] || !b[0];
+
+	return layout;
+}
+
+bool PostAt(const ChunkLayout &layout, int x, int z) {
+	const int n = chunkCells;
+	bool cornerX = x == 0 || x == n, cornerZ = z == 0 || z == n;
+	if (cornerX && cornerZ) return layout.cornerPost[z == n ? 1 : 0][x == n ? 1 : 0];
+
+	// Any wall edge of this chunk that ends here. On a border, the neighbour's edge that ends here is not known,
+	// but it does not matter: a border wall always has a wall edge on at least one side of each of its posts,
+	// and an open border lies between two pillar halls, which have no walls inside.
+	if (z > 0 && layout.wallX[z - 1][x]) return true;
+	if (z < n && layout.wallX[z][x]) return true;
+	if (x > 0 && layout.wallZ[z][x - 1]) return true;
+	if (x < n && layout.wallZ[z][x]) return true;
+	return false;
+}
+
+// A rectangle cut to the chunk, so that each chunk only covers its own ground
+static Rect ClipToChunk(Rect r) {
+	r.min = glm::max(r.min, glm::vec2(0.0f));
+	r.max = glm::min(r.max, glm::vec2(chunkSize));
+	return r;
+}
+
+std::vector<Rect> ChunkWalls(const ChunkLayout &layout) {
+	const int n = chunkCells;
+	const float t = wallThickness / 2.0f;
+	std::vector<Rect> rects;
+
+	// Each straight run of wall edges is one rectangle. It reaches half a wall thickness past the run's
+	// two ends, so it also covers the posts there and the posts in between.
+	for (int x = 0; x <= n; ++x) {
+		for (int z = 0; z < n;) {
+			if (!layout.wallX[z][x]) { ++z; continue; }
+			int end = z;
+			while (end < n && layout.wallX[end][x]) ++end;
+			rects.push_back(ClipToChunk({ { x * cellSize - t, z * cellSize - t }, { x * cellSize + t, end * cellSize + t } }));
+			z = end;
+		}
+	}
+	for (int z = 0; z <= n; ++z) {
+		for (int x = 0; x < n;) {
+			if (!layout.wallZ[z][x]) { ++x; continue; }
+			int end = x;
+			while (end < n && layout.wallZ[z][end]) ++end;
+			rects.push_back(ClipToChunk({ { x * cellSize - t, z * cellSize - t }, { end * cellSize + t, z * cellSize + t } }));
+			x = end;
+		}
+	}
+
+	// A corner post can stand only because of walls in the neighbouring chunks, so it gets its own (clipped) square
+	for (int cz = 0; cz < 2; ++cz) {
+		for (int cx = 0; cx < 2; ++cx) {
+			if (!layout.cornerPost[cz][cx]) continue;
+			glm::vec2 corner(cx * chunkSize, cz * chunkSize);
+			rects.push_back(ClipToChunk({ corner - glm::vec2(t), corner + glm::vec2(t) }));
+		}
+	}
+
+	for (const glm::ivec2 &p : layout.pillars) {
+		glm::vec2 centre = glm::vec2(p) * cellSize;
+		rects.push_back({ centre - glm::vec2(pillarSize / 2.0f), centre + glm::vec2(pillarSize / 2.0f) });
+	}
+	return rects;
+}

@@ -74,3 +74,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(collision_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME collision COMMAND collision_test)
+
+# Tests for the maze generator
+add_executable(world_test
+	tests/world_test.cpp
+	src/world/chunk.cpp
+	src/world/collision.cpp
+)
+target_include_directories(world_test PRIVATE src/)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(world_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME world COMMAND world_test)
