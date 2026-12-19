@@ -18,6 +18,13 @@ uniform vec3 cameraPosition;
 uniform vec3 panelLight;               // the light a panel gives off at full brightness (colour times radiance)
 uniform vec3 bounceLight;              // irradiance from light bouncing between surfaces, where all panels are on
 
+// The flashlight: a spotlight with a soft edge, and its shadow map
+uniform vec3 flashlightLight;          // its intensity (irradiance at 1 m, straight ahead); 0 when it is off
+uniform vec3 flashlightPosition;
+uniform vec3 flashlightDirection;
+uniform mat4 flashlightViewProjection;
+uniform sampler2DShadow flashlightShadow;
+
 const float PI = 3.14159265;
 const int gridSize = 64;
 const float cellSize = 2.5;
@@ -25,6 +32,9 @@ const vec3 panelInCell = vec3(1.25, 2.69, 0.9375);    // the middle of a cell's 
 const float panelArea = 1.25 * 0.625;                 // square metres
 const float lightRange = 7.0;                         // metres: beyond this a panel adds nothing
 const float F0 = 0.04;                                // how much a non-metal reflects when seen straight on
+const float flashlightInner = 0.94;                   // cosines of the flashlight beam's angles: full brightness
+const float flashlightOuter = 0.90;                   // within 20 degrees, fading to nothing at 26 degrees
+const float flashlightRange = 30.0;                   // metres
 const vec3 haze = vec3(0.23, 0.19, 0.085);            // the colour of the distance, warm and yellow
 const float hazeDistance = 45.0;                      // metres; see below
 
@@ -124,11 +134,21 @@ float VisibilitySmithGGX(float NdotV, float NdotL, float alpha) {
 	return 0.5 / (v + l);
 }
 
+// How much of the light arriving from L a surface sends towards the eye (along V): Lambert's diffuse term plus a
+// GGX microfacet specular term (Cook and Torrance 1982). alphaWide is alpha widened for the light's size.
+vec3 Reflectance(vec3 N, vec3 V, vec3 L, float NdotL, vec3 albedo, float alpha, float alphaWide) {
+	// Fresnel (Schlick 1994): surfaces reflect more at grazing angles; what is not reflected is diffused
+	vec3 H = normalize(L + V);
+	float F = F0 + (1.0 - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+	float NdotV = max(dot(N, V), 1e-4);
+	float specular = DistributionGGX(max(dot(N, H), 0.0), alphaWide) * VisibilitySmithGGX(NdotV, NdotL, alpha);
+	return (1.0 - F) * albedo / PI + F * specular;
+}
+
 // The light a surface at `position`, facing N, sends towards the eye (along V) from the panels around it that no
-// wall hides: Lambert's diffuse term plus a GGX microfacet specular term (Cook and Torrance 1982)
+// wall hides
 vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) {
 	ivec2 cell = ivec2(floor(position.xz / cellSize));
-	float NdotV = max(dot(N, V), 1e-4);
 	float alpha = roughness * roughness;
 	vec3 radiance = vec3(0.0);
 	// A panel more than 3 cells away along x or z is more than 7.5 m away, beyond lightRange
@@ -156,17 +176,54 @@ vec3 PanelLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) 
 			if (max(E.r, max(E.g, E.b)) < 0.002) continue;    // too faint to see: not worth following the path
 			if (!WallFree(position.xz, position.xz + toLight.xz)) continue;
 
-			// Fresnel (Schlick 1994): surfaces reflect more at grazing angles; what is not reflected is diffused
-			vec3 H = normalize(L + V);
-			float F = F0 + (1.0 - F0) * pow(1.0 - max(dot(V, H), 0.0), 5.0);
 			// A panel is not a point: widening the highlight by the panel's apparent size keeps it from shrinking
 			// to a dot on glossy surfaces (after Karis 2013)
 			float alphaWide = min(1.0, alpha + 0.3 * inversesqrt(distance2));
-			float specular = DistributionGGX(max(dot(N, H), 0.0), alphaWide) * VisibilitySmithGGX(NdotV, NdotL, alpha);
-			radiance += E * ((1.0 - F) * albedo / PI + F * specular);
+			radiance += E * Reflectance(N, V, L, NdotL, albedo, alpha, alphaWide);
 		}
 	}
 	return radiance;
+}
+
+// Interleaved gradient noise (Jimenez 2014): a different number in 0..1 for each pixel, without visible pattern
+float PixelNoise() {
+	return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+}
+
+// Points spread evenly over the unit disc (a Poisson disc), for soft shadow edges
+const vec2 poissonDisc[8] = vec2[8](
+	vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
+	vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893));
+
+// How much of the flashlight reaches a point (0 to 1), from its shadow map. Percentage-closer filtering: eight
+// comparisons around the point, each one already four blended by the hardware, on a disc turned differently for
+// every pixel, so that the edge is soft and its steps turn into fine noise instead of bands.
+float FlashlightVisibility(vec3 position, vec3 N) {
+	vec4 p = flashlightViewProjection * vec4(position + N * 0.01, 1.0);    // a centimetre off the surface
+	vec3 s = p.xyz / p.w * 0.5 + 0.5;
+	if (s.z >= 1.0) return 1.0;
+	float angle = 6.2831853 * PixelNoise();
+	mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+	float visible = 0.0;
+	for (int i = 0; i < 8; ++i) {
+		visible += texture(flashlightShadow, vec3(s.xy + turn * poissonDisc[i] * (2.0 / 1024.0), s.z));
+	}
+	return visible / 8.0;
+}
+
+// The light a surface sends towards the eye from the flashlight
+vec3 FlashlightLighting(vec3 position, vec3 N, vec3 V, vec3 albedo, float roughness) {
+	if (flashlightLight == vec3(0.0)) return vec3(0.0);
+	vec3 toLight = flashlightPosition - position;
+	float distance2 = dot(toLight, toLight);
+	vec3 L = toLight * inversesqrt(distance2);
+	float NdotL = dot(N, L);
+	float beam = smoothstep(flashlightOuter, flashlightInner, dot(-L, flashlightDirection));
+	if (NdotL <= 0.0 || beam <= 0.0) return vec3(0.0);
+	float window = clamp(1.0 - pow(distance2 / (flashlightRange * flashlightRange), 2.0), 0.0, 1.0);
+	vec3 E = flashlightLight * beam * window * window * NdotL / distance2;
+	float alpha = roughness * roughness;
+	return E * FlashlightVisibility(position, N) * Reflectance(N, V, L, NdotL, albedo, alpha, min(1.0, alpha + 0.02));
 }
 
 void main() {
@@ -188,7 +245,8 @@ void main() {
 	vec3 bounce = bounceLight * BounceShare(position);
 
 	// The bounced light comes from all around, so only its diffuse part counts: albedo / pi of it (Lambert)
-	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z) + albedo / PI * bounce + emission;
+	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z) + FlashlightLighting(position, N, V, albedo, normalRoughness.z)
+		+ albedo / PI * bounce + emission;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,
 	// so the edge of the built maze (at least 80 m away) is never seen

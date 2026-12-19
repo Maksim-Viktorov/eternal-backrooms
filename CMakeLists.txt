@@ -36,6 +36,7 @@ add_executable(backrooms
 	src/render/light_grid.cpp
 	src/render/renderer.cpp
 	src/render/shader.cpp
+	src/render/shadows.cpp
 	src/render/texture.cpp
 	src/world/chunk.cpp
 	src/world/chunk_mesh.cpp

@@ -17,6 +17,13 @@ static const float exposure = 1.8f;
 // A panel of 0.78 square metres then lights the floor 2.7 m below it with an irradiance of 1.
 static const glm::vec3 panelLight = glm::vec3(1.0f, 0.95f, 0.80f) * 9.3f;
 
+// The flashlight: a slightly cool white, to stand out against the warm panels, as intensity (irradiance at 1 m).
+// It sits 0.2 m to the right of the eye, so that its shadows show instead of hiding right behind what casts them.
+static const glm::vec3 flashlightLight = glm::vec3(0.9f, 0.95f, 1.0f) * 18.0f;
+static const float flashlightOffset = 0.2f;              // metres to the right of the eye
+static const float flashlightConeDegrees = 26.0f;        // half-angle of the beam's outer edge
+static const float flashlightNear = 0.1f, flashlightFar = 30.0f;    // metres: what its shadow map covers
+
 // Light that bounces between the walls, floor and ceiling, as irradiance, where all the panels around are on.
 // Each cell gets a share of it, from the light grid; the ray-traced light will replace this stand-in.
 static const glm::vec3 bounceLight = glm::vec3(0.8f, 0.75f, 0.6f);
@@ -81,7 +88,11 @@ Renderer::Renderer() {
 	lightingProgram_.gridCorner = glGetUniformLocation(lightingProgram_.id, "gridCorner");
 	lightingProgram_.panelLight = glGetUniformLocation(lightingProgram_.id, "panelLight");
 	lightingProgram_.bounceLight = glGetUniformLocation(lightingProgram_.id, "bounceLight");
-	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid" });
+	lightingProgram_.flashlightLight = glGetUniformLocation(lightingProgram_.id, "flashlightLight");
+	lightingProgram_.flashlightPosition = glGetUniformLocation(lightingProgram_.id, "flashlightPosition");
+	lightingProgram_.flashlightDirection = glGetUniformLocation(lightingProgram_.id, "flashlightDirection");
+	lightingProgram_.flashlightViewProjection = glGetUniformLocation(lightingProgram_.id, "flashlightViewProjection");
+	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
@@ -145,13 +156,22 @@ void Renderer::resize(int width, int height) {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void Renderer::render(const World &world, const Camera &camera, float time, GLuint target, int width, int height) {
+void Renderer::render(const World &world, const Camera &camera, float time, const RenderSettings &settings,
+	GLuint target, int width, int height) {
 	if (width != width_ || height != height_) resize(width, height);
 	const glm::mat4 viewProjection = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
 
 	// The panels around the camera, as they shine now
 	lightGrid_.update(world, camera.position, time);
 	const glm::ivec2 gridCorner = lightGrid_.corner();
+
+	// The flashlight, and its shadow map, seen from the light looking where the camera looks
+	const glm::vec3 forward = camera.forward(), right = camera.right();
+	const glm::vec3 flashlightPosition = camera.position + right * flashlightOffset;
+	const glm::mat4 flashlightViewProjection =
+		glm::perspective(glm::radians(2.0f * flashlightConeDegrees + 4.0f), 1.0f, flashlightNear, flashlightFar)
+		* glm::lookAt(flashlightPosition, flashlightPosition + forward, glm::cross(right, forward));
+	if (settings.flashlight) shadows_.drawFlashlight(world, flashlightViewProjection);
 
 	// 1. The G-buffer
 	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer_);
@@ -180,11 +200,17 @@ void Renderer::render(const World &world, const Camera &camera, float time, GLui
 	glUniform2iv(lightingProgram_.gridCorner, 1, &gridCorner[0]);
 	glUniform3fv(lightingProgram_.panelLight, 1, &panelLight[0]);
 	glUniform3fv(lightingProgram_.bounceLight, 1, &bounceLight[0]);
+	const glm::vec3 flashlight = settings.flashlight ? flashlightLight : glm::vec3(0.0f);
+	glUniform3fv(lightingProgram_.flashlightLight, 1, &flashlight[0]);
+	glUniform3fv(lightingProgram_.flashlightPosition, 1, &flashlightPosition[0]);
+	glUniform3fv(lightingProgram_.flashlightDirection, 1, &forward[0]);
+	glUniformMatrix4fv(lightingProgram_.flashlightViewProjection, 1, GL_FALSE, &flashlightViewProjection[0][0]);
 	BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
 	BindTexture(1, GL_TEXTURE_2D, gNormal_);
 	BindTexture(2, GL_TEXTURE_2D, gEmission_);
 	BindTexture(3, GL_TEXTURE_2D, gDepth_);
 	BindTexture(4, GL_TEXTURE_2D, lightGrid_.texture());
+	BindTexture(5, GL_TEXTURE_2D, shadows_.flashlightMap());
 	glBindVertexArray(emptyVertexArray_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 

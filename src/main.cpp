@@ -32,6 +32,7 @@
 //   A / D               step sideways
 //   Mouse               look around (Tab releases the mouse, or captures it again)
 //   Shift               run
+//   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
@@ -42,6 +43,7 @@
 //   --seed n                             build the maze from seed n (1 if not given)
 //   --pose name                          start from a named viewpoint (see poses[] below)
 //   --view map                           start in the map view
+//   --flashlight                         start with the flashlight on
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
@@ -74,6 +76,9 @@ static bool newSeedPressed = false;
 
 // The map view (key 6): the maze from above
 static bool mapView = false;
+
+// What the renderer draws besides the maze, such as the flashlight (key F)
+static RenderSettings renderSettings;
 
 // One teleport goes 25,000 chunks east: 1,000,000 m
 static const int64_t teleportChunks = 25000;
@@ -156,12 +161,13 @@ int main(int argc, char **argv)
 			}
 		}
 		else if (arg == "--view" && i + 1 < argc && std::string(argv[i + 1]) == "map") { mapView = true; ++i; }
+		else if (arg == "--flashlight") renderSettings.flashlight = true;
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view map] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view map] [--flashlight] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
@@ -205,7 +211,7 @@ int main(int argc, char **argv)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          N noclip, T teleport, G new maze, 6 map, Tab release or capture the mouse, Esc quit" << std::endl;
+		             "          F flashlight, N noclip, T teleport, G new maze, 6 map, Tab release or capture the mouse, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -361,7 +367,7 @@ int main(int argc, char **argv)
 
 		// Draw the maze, into the window (or the hidden window's FBO)
 		if (mapView) renderer->renderMap(*world, camera, sceneFBO, width, height);
-		else renderer->render(*world, camera, simulatedTime, sceneFBO, width, height);
+		else renderer->render(*world, camera, simulatedTime, renderSettings, sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
@@ -432,6 +438,7 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	// Tab releases the mouse (to use other windows), or captures it again
 	if (key == GLFW_KEY_TAB && action == GLFW_PRESS) SetMouseCaptured(!mouseCaptured);
 
+	if (key == GLFW_KEY_F && action == GLFW_PRESS) renderSettings.flashlight = !renderSettings.flashlight;
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
 	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
 	if (key == GLFW_KEY_G && action == GLFW_PRESS) newSeedPressed = true;

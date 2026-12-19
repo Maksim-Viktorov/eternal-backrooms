@@ -2,11 +2,17 @@
 
 #include <app/camera.h>
 #include <render/light_grid.h>
+#include <render/shadows.h>
 
 #include <glad/gl.h>
 #include <glm/glm.hpp>
 
 class World;
+
+// What to draw, besides the maze itself
+struct RenderSettings {
+	bool flashlight = false;
+};
 
 // Draws the maze in passes (deferred shading):
 //   1. G-buffer: every visible chunk is drawn once, and each pixel records what its surface is:
@@ -24,7 +30,8 @@ public:
 
 	// Draw a frame into the frame buffer `target` (0 for the window), width x height pixels.
 	// time is in seconds of game time, for the flickering panels.
-	void render(const World &world, const Camera &camera, float time, GLuint target, int width, int height);
+	void render(const World &world, const Camera &camera, float time, const RenderSettings &settings,
+		GLuint target, int width, int height);
 
 	// The map view: the maze from above, each chunk coloured by its zone, and the player as a red dot
 	void renderMap(const World &world, const Camera &camera, GLuint target, int width, int height);
@@ -43,6 +50,7 @@ private:
 	GLuint hdrBuffer_ = 0, hdrColour_ = 0;
 
 	LightGrid lightGrid_;
+	Shadows shadows_;
 
 	struct {
 		GLuint id = 0;
@@ -51,6 +59,7 @@ private:
 	struct {
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;
+		GLint flashlightLight, flashlightPosition, flashlightDirection, flashlightViewProjection;
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;
