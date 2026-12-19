@@ -162,6 +162,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	const glm::mat4 viewProjection = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
 
 	// The panels around the camera, as they shine now, with the shadow maps of the nearest ones
+	timers_.begin(GpuTimers::Shadows);
 	shadows_.updatePanels(world, camera.position);
 	lightGrid_.update(world, shadows_, camera.position, time);
 	const glm::ivec2 gridCorner = lightGrid_.corner();
@@ -173,8 +174,10 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glm::perspective(glm::radians(2.0f * flashlightConeDegrees + 4.0f), 1.0f, flashlightNear, flashlightFar)
 		* glm::lookAt(flashlightPosition, flashlightPosition + forward, glm::cross(right, forward));
 	if (settings.flashlight) shadows_.drawFlashlight(world, flashlightViewProjection);
+	timers_.end();
 
 	// 1. The G-buffer
+	timers_.begin(GpuTimers::GBuffer);
 	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer_);
 	glViewport(0, 0, width, height);
 	glEnable(GL_DEPTH_TEST);
@@ -190,8 +193,10 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(1, GL_TEXTURE_2D, lightGrid_.texture());
 	world.draw(viewProjection, gBufferProgram_.chunkOffset, -1, -1);
 	glDisable(GL_FRAMEBUFFER_SRGB);
+	timers_.end();
 
 	// 2. Lighting: one triangle over the whole screen, into the HDR target
+	timers_.begin(GpuTimers::Lighting);
 	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
 	glDisable(GL_DEPTH_TEST);
 	glUseProgram(lightingProgram_.id);
@@ -215,13 +220,17 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(6, GL_TEXTURE_2D_ARRAY, shadows_.panelMaps());
 	glBindVertexArray(emptyVertexArray_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
+	timers_.end();
 
 	// 3. Tone mapping, into the target
+	timers_.begin(GpuTimers::ToneMapping);
 	glBindFramebuffer(GL_FRAMEBUFFER, target);
 	glUseProgram(toneMapProgram_.id);
 	glUniform1f(toneMapProgram_.exposure, exposure);
 	BindTexture(0, GL_TEXTURE_2D, hdrColour_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
+	timers_.end();
+	timers_.endFrame();
 
 	glBindVertexArray(0);
 	glEnable(GL_DEPTH_TEST);

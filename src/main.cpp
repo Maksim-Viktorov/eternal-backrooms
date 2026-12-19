@@ -396,7 +396,13 @@ int main(int argc, char **argv)
 				          << flight.bordersCrossed << " chunk borders crossed, " << world->chunksBuilt() << " chunks built, "
 				          << world->chunksFreed() << " freed, " << world->chunksLoaded() << " loaded at the end\n"
 				          << "Slowest frame: " << flight.slowest * 1000.0 << " ms (frame " << flight.slowestFrame << "). Frames over 50 ms: "
-				          << flight.slowFrames << std::endl;
+				          << flight.slowFrames << "\nGPU time per pass, average and slowest:";
+				const GpuTimers &timers = renderer->timers();
+				for (int pass = 0; pass < GpuTimers::passCount; ++pass) {
+					GpuTimers::Pass p = (GpuTimers::Pass)pass;
+					std::cout << "  " << GpuTimers::Name(p) << " " << std::fixed << std::setprecision(2) << timers.averageMs(p) << " / " << timers.slowestMs(p) << " ms";
+				}
+				std::cout << std::endl;
 				if (flight.slowFrames > 0) exitCode = 1;
 				glfwSetWindowShouldClose(window, GL_TRUE);
 			}
@@ -415,7 +421,10 @@ int main(int argc, char **argv)
 			frames = 0;
 			fTime = 0;
 			std::stringstream stream;
-			stream << std::fixed << std::setprecision(2) << "Eternal Backrooms | Frames per second (FPS): " << fps;
+			stream << std::fixed << std::setprecision(2) << "Eternal Backrooms | Frames per second (FPS): " << fps << " | GPU ms:";
+			for (int pass = 0; pass < GpuTimers::passCount; ++pass) {
+				stream << std::setprecision(1) << " " << GpuTimers::Name((GpuTimers::Pass)pass) << " " << renderer->timers().recentMs((GpuTimers::Pass)pass);
+			}
 			glfwSetWindowTitle(window, stream.str().c_str());
 		}
 

@@ -33,6 +33,7 @@ add_executable(backrooms
 	src/main.cpp
 	src/app/camera.cpp
 	src/app/player.cpp
+	src/render/gpu_timers.cpp
 	src/render/light_grid.cpp
 	src/render/renderer.cpp
 	src/render/shader.cpp

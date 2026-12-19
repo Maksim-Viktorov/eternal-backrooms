@@ -1,6 +1,7 @@
 #pragma once
 
 #include <app/camera.h>
+#include <render/gpu_timers.h>
 #include <render/light_grid.h>
 #include <render/shadows.h>
 
@@ -36,6 +37,9 @@ public:
 	// The map view: the maze from above, each chunk coloured by its zone, and the player as a red dot
 	void renderMap(const World &world, const Camera &camera, GLuint target, int width, int height);
 
+	// How long each pass of render() takes on the GPU
+	const GpuTimers &timers() const { return timers_; }
+
 private:
 	void resize(int width, int height);    // (re)creates the render targets
 	void freeTargets();
@@ -51,6 +55,7 @@ private:
 
 	LightGrid lightGrid_;
 	Shadows shadows_;
+	GpuTimers timers_;
 
 	struct {
 		GLuint id = 0;
