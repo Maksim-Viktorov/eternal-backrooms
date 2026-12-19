@@ -2,13 +2,23 @@
 
 #include <cmath>
 
-// Push a circle out of one rectangle, if they overlap. Returns whether the circle had to move.
-static bool PushOut(glm::vec2 &centre, float radius, const Rect &rect) {
+// How far a circle reaches into a rectangle: 0 if they do not overlap
+static float Depth(glm::vec2 centre, float radius, const Rect &rect) {
+	glm::vec2 away = centre - glm::clamp(centre, rect.min, rect.max);
+	float distance2 = glm::dot(away, away);
+	if (distance2 >= radius * radius) return 0.0f;
+	if (distance2 > 0.0f) return radius - std::sqrt(distance2);
+	// The centre is inside: the circle is in by its radius plus the way to the nearest side
+	float nearest = glm::min(glm::min(centre.x - rect.min.x, rect.max.x - centre.x), glm::min(centre.y - rect.min.y, rect.max.y - centre.y));
+	return radius + nearest;
+}
+
+// Push a circle out of one rectangle that it overlaps
+static void PushOut(glm::vec2 &centre, float radius, const Rect &rect) {
 	// The point of the rectangle closest to the centre
 	glm::vec2 closest = glm::clamp(centre, rect.min, rect.max);
 	glm::vec2 away = centre - closest;
 	float distance2 = glm::dot(away, away);
-	if (distance2 >= radius * radius) return false;
 
 	if (distance2 > 0.0f) {
 		// The centre is outside the rectangle but nearer than the radius: move straight away from the closest point.
@@ -25,7 +35,6 @@ static bool PushOut(glm::vec2 &centre, float radius, const Rect &rect) {
 		else if (nearest == toBack) centre.y = rect.min.y - radius;
 		else centre.y = rect.max.y + radius;
 	}
-	return true;
 }
 
 void MoveCircle(glm::vec2 &centre, glm::vec2 move, float radius, const std::vector<Rect> &walls) {
@@ -36,13 +45,22 @@ void MoveCircle(glm::vec2 &centre, glm::vec2 move, float radius, const std::vect
 	for (int s = 0; s < steps; ++s) {
 		centre += move / (float)steps;
 
-		// In a corner, pushing out of one wall can push into the other, so repeat until nothing moves
-		for (int round = 0; round < 4; ++round) {
-			bool pushed = false;
+		// Push out of the wall the circle is deepest in, then look again, until it is free (in a corner,
+		// pushing out of one wall can leave it in the other). Deepest first matters where two walls meet in
+		// a flat line: the circle presses on the side of one and only touches the corner of the other,
+		// and a push away from that corner would nudge it along the wall.
+		for (int round = 0; round < 8; ++round) {
+			const Rect *deepest = NULL;
+			float most = 0.0f;
 			for (const Rect &wall : walls) {
-				if (PushOut(centre, radius, wall)) pushed = true;
+				float depth = Depth(centre, radius, wall);
+				if (depth > most) {
+					most = depth;
+					deepest = &wall;
+				}
 			}
-			if (!pushed) break;
+			if (deepest == NULL) break;
+			PushOut(centre, radius, *deepest);
 		}
 	}
 }

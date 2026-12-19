@@ -68,6 +68,23 @@ static void TestSlideAlongWall() {
 	CHECK(centre.x > -4.0f + 2.3f);                                 // 1.21 m/s along it for 2 s is 2.42 m
 }
 
+// A flat wall made of two rectangles that touch, as where a wall crosses a chunk border: running along it,
+// pressed into it at 45 degrees, moves the circle exactly as far as along one long wall, with no nudge at the seam.
+// (The corner of the other rectangle must not push the circle along the wall.)
+static void TestSlideOverSeam() {
+	Rect a = { { -5.0f, -1.0f }, { 0.0f, 0.0f } }, b = { { 0.0f, -1.0f }, { 5.0f, 0.0f } };
+	for (int order = 0; order < 2; ++order) {
+		std::vector<Rect> walls = order == 0 ? std::vector<Rect>{ a, b } : std::vector<Rect>{ b, a };
+		for (float dir : { 1.0f, -1.0f }) {
+			glm::vec2 centre(-dir, playerRadius);
+			glm::vec2 velocity(dir * 2.47f, -2.47f);    // 3.5 m/s, half of it into the wall
+			for (int frame = 0; frame < 60; ++frame) MoveCircle(centre, velocity / 60.0f, playerRadius, walls);
+			CHECK(std::abs(centre.x - (-dir + dir * 2.47f)) < 1e-4f);    // 2.47 m along the wall in 1 s
+			CHECK(std::abs(centre.y - playerRadius) < 1e-4f);            // touching it
+		}
+	}
+}
+
 // One huge move at a thin wall stops at the wall instead of jumping through it
 static void TestNoTunnelling() {
 	std::vector<Rect> walls = { { { -0.06f, -2.0f }, { 0.06f, 2.0f } } };    // a 12 cm wall
@@ -171,6 +188,7 @@ static void TestNoclip() {
 int main() {
 	TestDiagonalIntoCorner();
 	TestSlideAlongWall();
+	TestSlideOverSeam();
 	TestNoTunnelling();
 	TestDoorways();
 	TestPushOutFromInside();
