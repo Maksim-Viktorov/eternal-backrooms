@@ -62,7 +62,8 @@ Renderer::Renderer() {
 	lightingProgram_.flashlightPosition = glGetUniformLocation(lightingProgram_.id, "flashlightPosition");
 	lightingProgram_.flashlightDirection = glGetUniformLocation(lightingProgram_.id, "flashlightDirection");
 	lightingProgram_.flashlightViewProjection = glGetUniformLocation(lightingProgram_.id, "flashlightViewProjection");
-	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows" });
+	lightingProgram_.occlusionOn = glGetUniformLocation(lightingProgram_.id, "occlusionOn");
+	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows", "occlusion" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
@@ -147,7 +148,8 @@ void Renderer::resize(int width, int height) {
 void Renderer::render(const World &world, const Camera &camera, float time, const RenderSettings &settings,
 	GLuint target, int width, int height) {
 	if (width != width_ || height != height_) resize(width, height);
-	const glm::mat4 viewProjection = camera.projectionMatrix((float)width / height) * camera.viewMatrix();
+	const glm::mat4 projection = camera.projectionMatrix((float)width / height);
+	const glm::mat4 viewProjection = projection * camera.viewMatrix();
 
 	// The panels around the camera, as they shine now, with the shadow maps of the nearest ones
 	timers_.begin(GpuTimers::Shadows);
@@ -183,9 +185,18 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glDisable(GL_FRAMEBUFFER_SRGB);
 	timers_.end();
 
-	// 2. Lighting: one triangle over the whole screen, into the HDR target
+	// 2. Ambient occlusion, at half resolution
+	glBindVertexArray(emptyVertexArray_);
+	if (settings.occlusion != Occlusion::Off) {
+		timers_.begin(GpuTimers::AmbientOcclusion);
+		ambientOcclusion_.draw(settings.occlusion, gDepth_, gNormal_, projection, viewProjection, camera.position, width, height);
+		timers_.end();
+	}
+
+	// 3. Lighting: one triangle over the whole screen, into the HDR target
 	timers_.begin(GpuTimers::Lighting);
 	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
+	glViewport(0, 0, width, height);
 	glDisable(GL_DEPTH_TEST);
 	glUseProgram(lightingProgram_.id);
 	const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
@@ -206,11 +217,12 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(4, GL_TEXTURE_2D, lightGrid_.texture());
 	BindTexture(5, GL_TEXTURE_2D, shadows_.flashlightMap());
 	BindTexture(6, GL_TEXTURE_2D_ARRAY, shadows_.panelMaps());
-	glBindVertexArray(emptyVertexArray_);
+	BindTexture(7, GL_TEXTURE_2D, ambientOcclusion_.texture());
+	glUniform1i(lightingProgram_.occlusionOn, settings.occlusion != Occlusion::Off ? 1 : 0);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 
-	// 3. Tone mapping, into the target
+	// 4. Tone mapping, into the target
 	timers_.begin(GpuTimers::ToneMapping);
 	glBindFramebuffer(GL_FRAMEBUFFER, target);
 	glUseProgram(toneMapProgram_.id);
@@ -220,7 +232,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	timers_.end();
 	timers_.endFrame();
 
-	// 4. A debug view, over the picture
+	// 5. A debug view, over the picture
 	if (settings.view != View::Final) {
 		glUseProgram(debugProgram_.id);
 		glUniform1i(debugProgram_.view, (GLint)settings.view);

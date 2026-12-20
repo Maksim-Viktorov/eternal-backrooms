@@ -6,7 +6,7 @@
 // after it was asked, when the GPU has long finished that frame, so reading it never makes the CPU wait.
 class GpuTimers {
 public:
-	enum Pass { Shadows, GBuffer, Lighting, ToneMapping, passCount };
+	enum Pass { Shadows, GBuffer, AmbientOcclusion, Lighting, ToneMapping, passCount };
 
 	GpuTimers();     // needs an OpenGL context
 	~GpuTimers();

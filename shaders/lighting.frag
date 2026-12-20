@@ -12,6 +12,8 @@ uniform sampler2D gNormal;
 uniform sampler2D gEmission;
 uniform sampler2D gDepth;
 uniform sampler2D lightGrid;           // each cell's panel, walls and bounced light (see render/light_grid.h)
+uniform sampler2D occlusion;           // ambient occlusion at half resolution (see render/ambient_occlusion.h)
+uniform bool occlusionOn;
 uniform sampler2DArrayShadow panelShadows;    // the nearest panels' shadow maps, five faces each (see render/shadows.h)
 uniform ivec2 gridCorner;              // the cell of the light grid's texel (0, 0)
 uniform mat4 inverseViewProjection;    // from the screen back to positions measured from the floating origin
@@ -148,6 +150,28 @@ vec3 Reflectance(vec3 N, vec3 V, vec3 L, float NdotL, vec3 albedo, float alpha, 
 	return (1.0 - F) * albedo / PI + F * specular;
 }
 
+// How much of the bounced light reaches this pixel, from the half-size ambient occlusion: the four texels around it,
+// weighted by how near they are (bilinear) and by how close their distance from the camera is to this pixel's, so that
+// occlusion does not spread across edges (a joint bilateral upsample, Kopf et al. 2007)
+float Occlusion(float toCamera) {
+	if (!occlusionOn) return 1.0;
+	// Texel (i, j) stands for the G-buffer pixel (2i, 2j), so this pixel lies at (x - 0.5) / 2 among the texels
+	vec2 p = (gl_FragCoord.xy - 0.5) * 0.5;
+	ivec2 base = ivec2(floor(p));
+	vec2 f = p - vec2(base);
+	ivec2 last = textureSize(occlusion, 0) - 1;
+	float sum = 0.0, weights = 0.0;
+	for (int i = 0; i < 4; ++i) {
+		ivec2 offset = ivec2(i & 1, i >> 1);
+		vec2 s = texelFetch(occlusion, clamp(base + offset, ivec2(0), last), 0).rg;
+		vec2 bilinear = mix(1.0 - f, f, vec2(offset));
+		float w = bilinear.x * bilinear.y * max(1.0e-3, 1.0 - abs(s.g - toCamera) / (0.05 * toCamera + 0.1));
+		sum += s.r * w;
+		weights += w;
+	}
+	return sum / weights;
+}
+
 // Interleaved gradient noise (Jimenez 2014): a different number in 0..1 for each pixel, without visible pattern
 float PixelNoise() {
 	return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -281,16 +305,18 @@ void main() {
 	vec3 V = normalize(cameraPosition - position);
 
 	// The panels and the flashlight; the bounced light, which comes from all around, so only its diffuse part
-	// counts: albedo / pi of it (Lambert); and the light the surface gives off. The last two are read after the
-	// panel loop, so that the GPU need not keep them in registers all through it.
+	// counts: albedo / pi of it (Lambert), less what nearby surfaces hide from it (ambient occlusion: it says nothing
+	// about the panels, which shine straight on); and the light the surface gives off. The last two are read after
+	// the panel loop, so that the GPU need not keep them in registers all through it.
 	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z);
 	colour += FlashlightLighting(position, N, V, albedo, normalRoughness.z);
-	colour += albedo / PI * bounceLight * BounceShare(position);
+	float toCamera = distance(position, cameraPosition);
+	colour += albedo / PI * bounceLight * BounceShare(position) * Occlusion(toCamera);
 	colour += texture(gEmission, screenUV).rgb;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,
 	// so the edge of the built maze (at least 80 m away) is never seen
-	float d = distance(position, cameraPosition) / hazeDistance;
+	float d = toCamera / hazeDistance;
 	colour = mix(haze, colour, exp(-d * d));
 
 	hdrColour = vec4(colour, 1.0);

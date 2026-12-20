@@ -1,6 +1,7 @@
 #pragma once
 
 #include <app/camera.h>
+#include <render/ambient_occlusion.h>
 #include <render/gpu_timers.h>
 #include <render/light_grid.h>
 #include <render/shadows.h>
@@ -18,16 +19,18 @@ const char *ViewName(View view);    // as --view takes it: "final", "albedo", ..
 // What to draw, besides the maze itself
 struct RenderSettings {
 	bool flashlight = false;
+	Occlusion occlusion = Occlusion::Ssao;
 	View view = View::Final;
 };
 
 // Draws the maze in passes (deferred shading):
 //   1. G-buffer: every visible chunk is drawn once, and each pixel records what its surface is:
 //      albedo, normal, roughness, the light it gives off, and depth
-//   2. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
+//   2. ambient occlusion, at half resolution, from the G-buffer's depth and normals
+//   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
 //      so the cost of lighting does not multiply with the number of objects drawn
-//   3. tone mapping: from HDR to the screen's 0..1, with gamma
-//   4. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
+//   4. tone mapping: from HDR to the screen's 0..1, with gamma
+//   5. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
 // The map view is drawn in a single pass instead, straight into the target.
 class Renderer {
 public:
@@ -63,6 +66,7 @@ private:
 
 	LightGrid lightGrid_;
 	Shadows shadows_;
+	AmbientOcclusion ambientOcclusion_;
 	GpuTimers timers_;
 
 	struct {
@@ -73,6 +77,7 @@ private:
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;
 		GLint flashlightLight, flashlightPosition, flashlightDirection, flashlightViewProjection;
+		GLint occlusionOn;
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;

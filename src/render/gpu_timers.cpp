@@ -11,7 +11,7 @@ GpuTimers::~GpuTimers() {
 }
 
 const char *GpuTimers::Name(Pass pass) {
-	static const char *names[passCount] = { "shadows", "G-buffer", "lighting", "tone mapping" };
+	static const char *names[passCount] = { "shadows", "G-buffer", "AO", "lighting", "tone mapping" };
 	return names[pass];
 }
 
@@ -30,7 +30,10 @@ void GpuTimers::endFrame() {
 	// The oldest frame's answers, which the next frame will ask again
 	frame_ = (frame_ + 1) % framesInFlight;
 	for (int pass = 0; pass < passCount; ++pass) {
-		if (!asked_[frame_][pass]) continue;
+		if (!asked_[frame_][pass]) {
+			recent_[pass] *= 0.95f;    // a pass that was skipped, such as ambient occlusion turned off, fades to 0
+			continue;
+		}
 		GLuint64 nanoseconds = 0;
 		glGetQueryObjectui64v(queries_[frame_][pass], GL_QUERY_RESULT, &nanoseconds);
 		asked_[frame_][pass] = false;
