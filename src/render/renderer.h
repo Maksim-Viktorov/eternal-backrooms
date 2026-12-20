@@ -8,6 +8,7 @@
 #include <render/light_grid.h>
 #include <render/shadows.h>
 #include <rt/specular.h>
+#include <world/chunk_mesh.h>
 
 #include <glad/gl.h>
 #include <glm/glm.hpp>
@@ -36,7 +37,8 @@ struct RenderSettings {
 //   2. ambient occlusion, at half resolution, from the G-buffer's depth and normals
 //   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
 //      so the cost of lighting does not multiply with the number of objects drawn; then the specular layer,
-//      ray traced on the CPU meanwhile, is laid over the mirrors and wet floors
+//      ray traced on the CPU meanwhile, is laid over the mirrors and wet floors, and the see-through surfaces
+//      (water, and the lilies' glass) are drawn over the picture
 //   4. bloom: the glow around bright lights, from the lit picture
 //   5. tone mapping: from HDR to the screen's 0..1, with the glow mixed in, at an exposure that adapts to the picture,
 //      and gamma
@@ -78,8 +80,8 @@ private:
 
 	// The G-buffer: three colour targets and depth
 	GLuint gBuffer_ = 0, gAlbedo_ = 0, gNormal_ = 0, gEmission_ = 0, gDepth_ = 0;
-	// The lit picture, in HDR
-	GLuint hdrBuffer_ = 0, hdrColour_ = 0;
+	// The lit picture, in HDR; and it again with the G-buffer's depth, for the see-through surfaces
+	GLuint hdrBuffer_ = 0, hdrColour_ = 0, transparentBuffer_ = 0;
 	// The tone-mapped picture, before FXAA
 	GLuint ldrBuffer_ = 0, ldrColour_ = 0;
 
@@ -91,6 +93,13 @@ private:
 	float lastTime_ = 0.0f;    // the time of the last frame drawn, for the exposure's adaptation
 	GpuTimers timers_;
 	Specular specular_;
+
+	// The glass lily's mesh: its stem is drawn with the maze, its glass after the lighting (world/props.h)
+	GLuint lilyVertexArray_ = 0, lilyBuffers_[2] = {};
+	GLsizei lilyStemIndices_ = 0, lilyIndices_ = 0;
+	// The water over the pools near the camera, made again each frame from the ray tracer's snapshot
+	GLuint waterVertexArray_ = 0, waterBuffer_ = 0;
+	std::vector<WorldVertex> water_;
 
 	struct {
 		GLuint id = 0;
@@ -106,6 +115,10 @@ private:
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, layerScale;
 	} specularBlendProgram_;
+	struct {
+		GLuint id = 0;
+		GLint viewProjection, chunkOffset, cameraPosition, layerScale, specularDrawn;
+	} transparentProgram_;
 	struct {
 		GLuint id = 0;
 		GLint bloomStrength;

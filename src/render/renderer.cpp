@@ -2,7 +2,10 @@
 
 #include <render/gl_helpers.h>
 #include <render/texture.h>
+#include <world/props.h>
 #include <world/world.h>
+
+#include <cstddef>
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -30,6 +33,20 @@ static const float bloomStrength = 0.10f;
 // Light that bounces between the walls, floor and ceiling, as irradiance, where all the panels around are on.
 // Each cell gets a share of it, from the light grid; the ray-traced light will replace this stand-in.
 static const glm::vec3 bounceLight = glm::vec3(0.8f, 0.75f, 0.6f);
+
+// How the G-buffer's vertex shader reads a WorldVertex, as for the chunks' meshes (world/world.cpp), for the vertex
+// array and the array buffer bound now
+static void SetWorldVertexLayout() {
+	const GLsizei stride = sizeof(WorldVertex);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, position));
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, normal));
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, uv));
+	glEnableVertexAttribArray(3);
+	glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, material));
+}
 
 const char *ViewName(View view) {
 	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "map" };
@@ -66,6 +83,14 @@ Renderer::Renderer() {
 	specularBlendProgram_.cameraPosition = glGetUniformLocation(specularBlendProgram_.id, "cameraPosition");
 	specularBlendProgram_.layerScale = glGetUniformLocation(specularBlendProgram_.id, "layerScale");
 	SetSamplers(specularBlendProgram_.id, { "gNormal", "gEmission", "gDepth", "specularLayer" });
+
+	transparentProgram_.id = LoadProgram("gbuffer.vert", "transparent.frag");
+	transparentProgram_.viewProjection = glGetUniformLocation(transparentProgram_.id, "viewProjection");
+	transparentProgram_.chunkOffset = glGetUniformLocation(transparentProgram_.id, "chunkOffset");
+	transparentProgram_.cameraPosition = glGetUniformLocation(transparentProgram_.id, "cameraPosition");
+	transparentProgram_.specularDrawn = glGetUniformLocation(transparentProgram_.id, "specularDrawn");
+	transparentProgram_.layerScale = glGetUniformLocation(transparentProgram_.id, "layerScale");
+	SetSamplers(transparentProgram_.id, { "specularLayer" });
 
 	lightingProgram_.id = LoadProgram("fullscreen.vert", "lighting.frag");
 	lightingProgram_.inverseViewProjection = glGetUniformLocation(lightingProgram_.id, "inverseViewProjection");
@@ -119,17 +144,43 @@ Renderer::Renderer() {
 	glSamplerParameteri(rawDepthSampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 	glGenVertexArrays(1, &emptyVertexArray_);
+
+	// The glass lily: one mesh, drawn wherever one stands
+	const PropMesh lily = MakeGlassLily();
+	glGenVertexArrays(1, &lilyVertexArray_);
+	glBindVertexArray(lilyVertexArray_);
+	glGenBuffers(2, lilyBuffers_);
+	glBindBuffer(GL_ARRAY_BUFFER, lilyBuffers_[0]);
+	glBufferData(GL_ARRAY_BUFFER, lily.mesh.vertices.size() * sizeof(WorldVertex), lily.mesh.vertices.data(), GL_STATIC_DRAW);
+	SetWorldVertexLayout();
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, lilyBuffers_[1]);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, lily.mesh.indices.size() * sizeof(uint32_t), lily.mesh.indices.data(), GL_STATIC_DRAW);
+	lilyStemIndices_ = (GLsizei)lily.opaqueIndices;
+	lilyIndices_ = (GLsizei)lily.mesh.indices.size();
+
+	// The water: its vertices are given each frame
+	glGenVertexArrays(1, &waterVertexArray_);
+	glBindVertexArray(waterVertexArray_);
+	glGenBuffers(1, &waterBuffer_);
+	glBindBuffer(GL_ARRAY_BUFFER, waterBuffer_);
+	SetWorldVertexLayout();
+	glBindVertexArray(0);
 	glUseProgram(0);
 }
 
 Renderer::~Renderer() {
 	freeTargets();
 	glDeleteVertexArrays(1, &emptyVertexArray_);
+	glDeleteVertexArrays(1, &lilyVertexArray_);
+	glDeleteBuffers(2, lilyBuffers_);
+	glDeleteVertexArrays(1, &waterVertexArray_);
+	glDeleteBuffers(1, &waterBuffer_);
 	glDeleteSamplers(1, &rawDepthSampler_);
 	glDeleteTextures(1, &materials_);
 	glDeleteProgram(gBufferProgram_.id);
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(specularBlendProgram_.id);
+	glDeleteProgram(transparentProgram_.id);
 	glDeleteProgram(toneMapProgram_.id);
 	glDeleteProgram(fxaaProgram_.id);
 	glDeleteProgram(mapProgram_.id);
@@ -139,10 +190,11 @@ Renderer::~Renderer() {
 void Renderer::freeTargets() {
 	glDeleteFramebuffers(1, &gBuffer_);
 	glDeleteFramebuffers(1, &hdrBuffer_);
+	glDeleteFramebuffers(1, &transparentBuffer_);
 	glDeleteFramebuffers(1, &ldrBuffer_);
 	const GLuint textures[] = { gAlbedo_, gNormal_, gEmission_, gDepth_, hdrColour_, ldrColour_ };
 	glDeleteTextures(6, textures);
-	gBuffer_ = hdrBuffer_ = ldrBuffer_ = gAlbedo_ = gNormal_ = gEmission_ = gDepth_ = hdrColour_ = ldrColour_ = 0;
+	gBuffer_ = hdrBuffer_ = transparentBuffer_ = ldrBuffer_ = gAlbedo_ = gNormal_ = gEmission_ = gDepth_ = hdrColour_ = ldrColour_ = 0;
 }
 
 void Renderer::resize(int width, int height) {
@@ -172,6 +224,11 @@ void Renderer::resize(int width, int height) {
 	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColour_, 0);
 	CheckComplete("HDR");
+	glGenFramebuffers(1, &transparentBuffer_);
+	glBindFramebuffer(GL_FRAMEBUFFER, transparentBuffer_);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColour_, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, gDepth_, 0);
+	CheckComplete("see-through surfaces");
 
 	// 8 bits are enough after tone mapping and gamma, as on the screen; FXAA reads it with bilinear filtering
 	ldrColour_ = CreateTarget(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, width, height);
@@ -241,6 +298,12 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(0, GL_TEXTURE_2D_ARRAY, materials_);
 	BindTexture(1, GL_TEXTURE_2D, lightGrid_.texture());
 	world.draw(viewProjection, gBufferProgram_.chunkOffset, -1, -1);
+	// The lilies' stems, wherever the snapshot has a lily; their glass comes after the lighting
+	glBindVertexArray(lilyVertexArray_);
+	for (const SceneProp &prop : scene.props) {
+		glUniform3fv(gBufferProgram_.chunkOffset, 1, &prop.position[0]);
+		glDrawElements(GL_TRIANGLES, lilyStemIndices_, GL_UNSIGNED_INT, (void *)0);
+	}
 	glDisable(GL_FRAMEBUFFER_SRGB);
 	timers_.end();
 
@@ -297,6 +360,48 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glDisable(GL_BLEND);
 	}
 
+	// The see-through surfaces over the picture, behind what the G-buffer holds in front of them: the water over each
+	// cell of a pool near the camera (seen from below too, so from both sides), and the lilies' glass
+	water_.clear();
+	for (int z = 0; z < Scene::size; ++z) {
+		for (int x = 0; x < Scene::size; ++x) {
+			if (!(scene.cells[z * Scene::size + x].flags & CellBits::pool)) continue;
+			const glm::vec2 lo = glm::vec2(scene.corner + glm::ivec2(x, z)) * cellSize, hi = lo + cellSize;
+			const glm::vec2 corners[6] = { lo, glm::vec2(lo.x, hi.y), hi, lo, hi, glm::vec2(hi.x, lo.y) };    // counter-clockwise from above
+			for (const glm::vec2 &c : corners) water_.push_back({ glm::vec3(c.x, waterLevel, c.y), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec2(0.0f), (float)Water });
+		}
+	}
+	if (!water_.empty() || !scene.props.empty()) {
+		glBindFramebuffer(GL_FRAMEBUFFER, transparentBuffer_);
+		glEnable(GL_DEPTH_TEST);
+		glDepthMask(GL_FALSE);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_SRC1_COLOR);
+		glUseProgram(transparentProgram_.id);
+		glUniformMatrix4fv(transparentProgram_.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
+		glUniform3fv(transparentProgram_.cameraPosition, 1, &camera.position[0]);
+		glUniform1i(transparentProgram_.specularDrawn, specularDrawn ? 1 : 0);
+		glUniform1f(transparentProgram_.layerScale, (float)specular_.scale());
+		BindTexture(0, GL_TEXTURE_2D, specular_.texture());
+		if (!water_.empty()) {
+			glDisable(GL_CULL_FACE);
+			glUniform3f(transparentProgram_.chunkOffset, 0.0f, 0.0f, 0.0f);
+			glBindVertexArray(waterVertexArray_);
+			glBindBuffer(GL_ARRAY_BUFFER, waterBuffer_);
+			glBufferData(GL_ARRAY_BUFFER, water_.size() * sizeof(WorldVertex), water_.data(), GL_STREAM_DRAW);
+			glDrawArrays(GL_TRIANGLES, 0, (GLsizei)water_.size());
+			glEnable(GL_CULL_FACE);
+		}
+		glBindVertexArray(lilyVertexArray_);
+		for (const SceneProp &prop : scene.props) {
+			glUniform3fv(transparentProgram_.chunkOffset, 1, &prop.position[0]);
+			glDrawElements(GL_TRIANGLES, lilyIndices_ - lilyStemIndices_, GL_UNSIGNED_INT, (void *)(lilyStemIndices_ * sizeof(uint32_t)));
+		}
+		glBindVertexArray(emptyVertexArray_);
+		glDepthMask(GL_TRUE);
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_BLEND);
+	}
 	timers_.end();
 
 	// 4. Bloom

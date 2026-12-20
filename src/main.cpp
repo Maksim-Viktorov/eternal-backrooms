@@ -36,7 +36,7 @@
 //   Shift               run
 //   1                   ambient occlusion: off, SSAO, GTAO
 //   2                   bloom on / off
-//   4                   ray tracing on / off: what mirrors and wet floors show (the specular layer)
+//   4                   ray tracing on / off: what mirrors, glass, water and wet floors show (the specular layer)
 //   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
@@ -120,6 +120,7 @@ struct Pose {
 };
 static const Pose poses[] = {
 	{ "start",    8.4f,  8.4f,  -45.0f, 0.0f },    // in the showcase room, looking at its far corner
+	{ "lily",     6.35f, 6.3f,  -45.0f, -30.0f },  // close to the showcase room's glass lily, looking down at it
 	{ "corridor", 48.0f, 41.25f, 90.0f, 0.0f },    // at the end of a corridor in chunk (1, 1), looking along it
 	{ "pool",    562.5f, 13.75f, 39.0f, -12.0f },  // in a big room of the Flooded Tiles, in chunk (14, 0)
 	{ "dark",   -128.75f, 1.25f, -90.0f, -5.0f },  // in a corridor of dead panels in the Dark Sector, in chunk (-4, 0)

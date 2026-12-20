@@ -29,7 +29,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | Shift | Run |
 | 1 | Ambient occlusion, in turn: GTAO (the default), off, SSAO |
 | 2 | Bloom on / off |
-| 4 | Ray tracing on / off: what mirrors and wet floors show |
+| 4 | Ray tracing on / off: what mirrors, glass, water and wet floors show |
 | F | Flashlight on / off |
 | N | Noclip: fly through walls, floors and ceilings |
 | T | Teleport 1,000,000 m east |
@@ -43,7 +43,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | Option | Effect |
 | --- | --- |
 | `--seed n` | Build the maze from seed n (1 if not given) |
-| `--pose name` | Start from a named viewpoint: `start` (the default), `corridor`, `pool` (the Flooded Tiles), `dark` (the Dark Sector) or `pillars` (the Pillar Hall) |
+| `--pose name` | Start from a named viewpoint: `start` (the default), `lily` (close to a glass lily), `corridor`, `pool` (the Flooded Tiles), `dark` (the Dark Sector) or `pillars` (the Pillar Hall) |
 | `--view name` | Start in a debug view: `final` (the default), `albedo`, `normals`, `roughness`, `emission`, `depth`, `ao`, `bloom`, `shadows`, `specular` or `map` |
 | `--flashlight` | Start with the flashlight on |
 | `--ao name` | Start with this ambient occlusion: `gtao` (the default), `ssao` or `off` |
