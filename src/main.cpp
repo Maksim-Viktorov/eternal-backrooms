@@ -36,6 +36,7 @@
 //   Shift               run
 //   1                   ambient occlusion: off, SSAO, GTAO
 //   2                   bloom on / off
+//   3                   light probes on / off: the light that bounces around, ray traced (else a stand-in)
 //   4                   ray tracing on / off: what mirrors, glass, water and wet floors show (the specular layer)
 //   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings
@@ -54,6 +55,7 @@
 //   --ao name                            start with this ambient occlusion (see OcclusionName in
 //                                        src/render/ambient_occlusion.cpp)
 //   --bloom on|off                       start with bloom on (the default) or off
+//   --gi on|off                          start with the light probes on (the default) or off
 //   --rt on|off                          start with ray tracing on (the default) or off
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
@@ -107,6 +109,8 @@ struct FlightTest {
 	int tracedFrames = 0;                      // frames with a specular layer, and its time on the CPU in them
 	double tracedMs = 0.0, slowestTracedMs = 0.0, rays = 0.0;
 	int framesAtScale[5] = {};                 // of those frames, how many at each of the layer's scales (2 to 4)
+	double probesFrom = 0.0;                   // when the first frame ended, in real seconds, and the light probes'
+	uint64_t probeUpdatesFrom = 0, probeRaysFrom = 0;    // updates and rays by then
 };
 static FlightTest flight;
 
@@ -280,6 +284,8 @@ int main(int argc, char **argv)
 		}
 		else if (arg == "--bloom" && i + 1 < argc && (std::string(argv[i + 1]) == "on" || std::string(argv[i + 1]) == "off"))
 			renderSettings.bloom = std::string(argv[++i]) == "on";
+		else if (arg == "--gi" && i + 1 < argc && (std::string(argv[i + 1]) == "on" || std::string(argv[i + 1]) == "off"))
+			renderSettings.gi = std::string(argv[++i]) == "on";
 		else if (arg == "--rt" && i + 1 < argc && (std::string(argv[i + 1]) == "on" || std::string(argv[i + 1]) == "off"))
 			renderSettings.rayTracing = std::string(argv[++i]) == "on";
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
@@ -292,7 +298,7 @@ int main(int argc, char **argv)
 		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
@@ -393,6 +399,7 @@ int main(int argc, char **argv)
 	float simulatedTime = 0.0f;    // seconds of game time, for the flickering panels
 	float fTime = 0.0f;			// Time for measuring fps
 	unsigned long frames = 0;
+	uint64_t titleProbeUpdates = 0, titleProbeRays = 0;    // the light probes' counts at the title's last update
 	double lastTime = glfwGetTime();
 	do
 	{
@@ -516,7 +523,13 @@ int main(int argc, char **argv)
 			++flight.frames;
 			// The first frame is startup, not flight: it builds the first chunks on the spot, and the driver finishes
 			// preparing each pass the first time it is used. So it is reported on its own.
-			if (flight.frames == 1) flight.firstFrame = took;
+			if (flight.frames == 1)
+			{
+				flight.firstFrame = took;
+				flight.probesFrom = glfwGetTime();
+				flight.probeUpdatesFrom = renderer->probes().updates();
+				flight.probeRaysFrom = renderer->probes().raysTraced();
+			}
 			else
 			{
 				if (took > flight.slowest)
@@ -553,6 +566,14 @@ int main(int argc, char **argv)
 				          << "), on the CPU " << (flight.tracedFrames > 0 ? flight.tracedMs / flight.tracedFrames : 0.0) << " ms on average and "
 				          << flight.slowestTracedMs << " ms at most, "
 				          << (flight.tracedMs > 0.0 ? flight.rays / flight.tracedMs / 1000.0 : 0.0) << " million rays a second" << std::endl;
+				if (renderSettings.gi)
+				{
+					const double probeSeconds = glfwGetTime() - flight.probesFrom;
+					const double probeUpdates = (renderer->probes().updates() - flight.probeUpdatesFrom) / probeSeconds;
+					std::cout << "Light probes: " << probeUpdates << " updates a second, each probe every "
+					          << (probeUpdates > 0.0 ? ProbeField::count / probeUpdates : 0.0) << " s, "
+					          << (renderer->probes().raysTraced() - flight.probeRaysFrom) / probeSeconds / 1e6 << " million rays a second" << std::endl;
+				}
 				if (flight.slowFrames > 0) exitCode = 1;
 				glfwSetWindowShouldClose(window, GL_TRUE);
 			}
@@ -568,6 +589,12 @@ int main(int argc, char **argv)
 		fTime += frameTime;
 		if (fTime > 2.0f) {
 			float fps = frames / fTime;
+			// The light probes over the same seconds: how many were updated a second, and the rays they traced
+			const ProbeField &probes = renderer->probes();
+			const float probeUpdates = (probes.updates() - titleProbeUpdates) / fTime;
+			const float probeRays = (probes.raysTraced() - titleProbeRays) / fTime;
+			titleProbeUpdates = probes.updates();
+			titleProbeRays = probes.raysTraced();
 			frames = 0;
 			fTime = 0;
 			std::stringstream stream;
@@ -580,6 +607,9 @@ int main(int argc, char **argv)
 			if (renderSettings.rayTracing && rt.layerMs() > 0.0f)
 				stream << " | ray tracing " << rt.layerMs() << " ms at 1/" << rt.scale() << " resolution, "
 				       << rt.rays() / (rt.layerMs() * 1000.0f) << " million rays/s";
+			if (renderSettings.gi)
+				stream << " | light probes " << std::setprecision(0) << probeUpdates << " updates/s, "
+				       << std::setprecision(1) << probeRays / 1e6f << " million rays/s";
 			glfwSetWindowTitle(window, stream.str().c_str());
 		}
 
@@ -613,6 +643,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	{
 		renderSettings.bloom = !renderSettings.bloom;
 		std::cout << "Bloom: " << (renderSettings.bloom ? "on" : "off") << std::endl;
+	}
+	if (key == GLFW_KEY_3 && action == GLFW_PRESS)
+	{
+		renderSettings.gi = !renderSettings.gi;
+		std::cout << "Light probes: " << (renderSettings.gi ? "on" : "off") << std::endl;
 	}
 	if (key == GLFW_KEY_4 && action == GLFW_PRESS)
 	{

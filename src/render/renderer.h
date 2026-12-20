@@ -7,6 +7,7 @@
 #include <render/gpu_timers.h>
 #include <render/light_grid.h>
 #include <render/shadows.h>
+#include <rt/probes.h>
 #include <rt/specular.h>
 #include <world/chunk_mesh.h>
 
@@ -28,6 +29,7 @@ struct RenderSettings {
 	Occlusion occlusion = Occlusion::Gtao;
 	bool bloom = true;
 	bool rayTracing = true;    // the specular layer (rt/specular.h)
+	bool gi = true;            // the bounced light from the light probes (rt/probes.h), else the light grid's stand-in
 	View view = View::Final;
 };
 
@@ -36,7 +38,8 @@ struct RenderSettings {
 //      albedo, normal, roughness, the light it gives off, and depth
 //   2. ambient occlusion, at half resolution, from the G-buffer's depth and normals
 //   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
-//      so the cost of lighting does not multiply with the number of objects drawn; then the specular layer,
+//      so the cost of lighting does not multiply with the number of objects drawn, with the bounced light from the
+//      light probes, which the CPU's worker threads ray trace in the background; then the specular layer,
 //      ray traced on the CPU meanwhile, is laid over the mirrors and wet floors, and the see-through surfaces
 //      (water, and the lilies' glass) are drawn over the picture
 //   4. bloom: the glow around bright lights, from the lit picture
@@ -65,6 +68,8 @@ public:
 
 	// The ray tracer's part of the frame, with its snapshot of the last frame drawn
 	Specular &specular() { return specular_; }
+	// The light probes, which count their updates and rays
+	const ProbeField &probes() const { return probes_; }
 
 	// The last frame's lit picture in HDR, before bloom and tone mapping: width x height pixels, rows from the bottom
 	void readHdr(std::vector<glm::vec3> &pixels) const;
@@ -96,6 +101,8 @@ private:
 	JobPool rayPool_;
 	MaterialTextures cpuMaterials_;
 	Specular specular_;
+	ProbeField probes_;
+	GLuint probeAtlas_ = 0;    // the probes' irradiance maps, as the lighting pass reads them
 
 	// The glass lily's mesh: its stem is drawn with the maze, its glass after the lighting (world/props.h)
 	GLuint lilyVertexArray_ = 0, lilyBuffers_[2] = {};
@@ -112,7 +119,7 @@ private:
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;
 		GLint flashlightLight, flashlightPosition, flashlightDirection, flashlightViewProjection;
-		GLint occlusionOn;
+		GLint occlusionOn, giOn, probeCorner, probeSlotOffset;
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;

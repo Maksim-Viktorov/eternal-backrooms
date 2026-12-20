@@ -2,7 +2,7 @@
 
 // The lighting pass: one full-screen triangle that lights every pixel from the G-buffer, in HDR.
 // Each pixel is lit by the ceiling panels near it that no wall hides, all found in the light grid, and by the light
-// that bounces around; then the haze is laid over it.
+// that bounces around, from the light probes; then the haze is laid over it.
 
 in vec2 screenUV;
 out vec4 hdrColour;
@@ -20,6 +20,13 @@ uniform mat4 inverseViewProjection;    // from the screen back to positions meas
 uniform vec3 cameraPosition;
 uniform vec3 panelLight;               // the light a panel gives off at full brightness (colour times radiance)
 uniform vec3 bounceLight;              // irradiance from light bouncing between surfaces, where all panels are on
+
+// The light probes, ray traced on the CPU (see rt/probes.h): one irradiance map of 8 x 8 texels, with its border, for
+// each probe of a grid of 32 x 32 cells that wraps around the atlas
+uniform sampler2D probeAtlas;
+uniform bool giOn;                     // whether the bounced light comes from the probes, or from the light grid
+uniform ivec2 probeCorner;             // the cell in the probes' grid's corner
+uniform ivec2 probeSlotOffset;         // where cell (0, 0) sits in the wrapped grid
 
 // The flashlight: a spotlight with a soft edge, and its shadow map
 uniform vec3 flashlightLight;          // its intensity (irradiance at 1 m, straight ahead); 0 when it is off
@@ -41,6 +48,8 @@ const float flashlightRange = 30.0;                   // metres
 const float panelShadowNear = 0.05;                   // metres: the near and far planes of the panels' shadow maps,
 const float panelShadowFar = 7.5;                     // as in render/shadows.cpp
 const vec3 haze = vec3(0.23, 0.19, 0.085);            // the colour of the distance, warm and yellow
+const int probeGridSize = 32;                         // the light probes' grid, and their atlas in texels,
+const vec2 probeAtlasSize = vec2(256.0, 512.0);       // as in rt/probes.h
 const float hazeDistance = 45.0;                      // metres; see below
 
 vec2 SignNotZero(vec2 v) {
@@ -50,6 +59,11 @@ vec3 OctahedralDecode(vec2 e) {
 	vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
 	if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * SignNotZero(n.xy);
 	return normalize(n);
+}
+vec2 OctahedralEncode(vec3 n) {
+	vec2 e = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));
+	if (n.z < 0.0) e = (1.0 - abs(e.yx)) * SignNotZero(e);
+	return e;
 }
 
 // The walls of a cell of the light grid (see render/light_grid.h); 0 outside the grid
@@ -121,6 +135,45 @@ float BounceShare(vec3 position) {
 		}
 	}
 	return weight > 0.0 ? sum / weight : 0.0;
+}
+
+// The irradiance of the bounced light at a point facing N, from the light probes (DDGI, Majercik et al. 2019), with
+// the wall map in place of DDGI's visibility tests: from the probes of the four cells nearest to the point that no wall
+// cuts off from its own cell, at both heights, weighted by how near they are and by how much they face the surface,
+// leaving out those not traced yet (whose maps hold 0 in alpha). The point is taken 10 cm off the surface, so that a
+// wall's face counts as in the cell it faces. rt/shade.cpp reads them the same way. False where no probe is left.
+bool ProbeIrradiance(vec3 position, vec3 N, out vec3 irradiance) {
+	vec3 p = position + N * 0.1;
+	ivec2 own = ivec2(floor(p.xz / cellSize));
+	vec2 s = p.xz / cellSize - 0.5;    // in cells, measured from the middle of cell (0, 0)
+	ivec2 base = ivec2(floor(s));
+	vec2 f = s - vec2(base);
+	float up = clamp((p.y - 0.6) / 1.4, 0.0, 1.0);                   // from the probes at 0.6 m to those at 2.0 m
+	vec2 inMap = 1.0 + (OctahedralEncode(N) * 0.5 + 0.5) * 6.0;    // where N falls in a map, in texels past its corner
+	vec3 sum = vec3(0.0);
+	float weights = 0.0;
+	for (int j = 0; j < 2; ++j) {
+		for (int i = 0; i < 2; ++i) {
+			ivec2 c = base + ivec2(i, j);
+			ivec2 inGrid = c - probeCorner;
+			if (inGrid.x < 0 || inGrid.y < 0 || inGrid.x >= probeGridSize || inGrid.y >= probeGridSize) continue;
+			if (c != own && !Open(own, c)) continue;
+			float closeness = (i == 1 ? f.x : 1.0 - f.x) * (j == 1 ? f.y : 1.0 - f.y);
+			ivec2 slot = (c + probeSlotOffset) & (probeGridSize - 1);
+			for (int level = 0; level < 2; ++level) {
+				vec3 probe = vec3((float(c.x) + 0.5) * cellSize, level == 0 ? 0.6 : 2.0, (float(c.y) + 0.5) * cellSize);
+				float facing = 0.5 * (dot(normalize(probe - position), N) + 1.0);
+				// Bilinearly between the map's texels, which the border carries smoothly over its edges
+				vec2 texel = vec2(slot.x, level * probeGridSize + slot.y) * 8.0 + inMap;
+				vec4 e = textureLod(probeAtlas, texel / probeAtlasSize, 0.0);
+				float w = closeness * (level == 1 ? up : 1.0 - up) * (facing * facing + 0.2) * e.a;
+				sum += w * e.rgb;
+				weights += w;
+			}
+		}
+	}
+	irradiance = weights > 0.0 ? sum / weights : vec3(0.0);
+	return weights > 0.0;
 }
 
 // The GGX (Trowbridge-Reitz) distribution of microfacet normals (Walter et al. 2007), for alpha = roughness squared
@@ -307,11 +360,14 @@ void main() {
 	// The panels and the flashlight; the bounced light, which comes from all around, so only its diffuse part
 	// counts: albedo / pi of it (Lambert), less what nearby surfaces hide from it (ambient occlusion: it says nothing
 	// about the panels, which shine straight on); and the light the surface gives off. The last two are read after
-	// the panel loop, so that the GPU need not keep them in registers all through it.
+	// the panel loop, so that the GPU need not keep them in registers all through it. The bounced light is the light
+	// probes', or where there are none, the light grid's stand-in.
 	vec3 colour = PanelLighting(position, N, V, albedo, normalRoughness.z);
 	colour += FlashlightLighting(position, N, V, albedo, normalRoughness.z);
 	float toCamera = distance(position, cameraPosition);
-	colour += albedo / PI * bounceLight * BounceShare(position) * Occlusion(toCamera);
+	vec3 bounced;
+	if (!giOn || !ProbeIrradiance(position, N, bounced)) bounced = bounceLight * BounceShare(position);
+	colour += albedo / PI * bounced * Occlusion(toCamera);
 	colour += texture(gEmission, screenUV).rgb;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,

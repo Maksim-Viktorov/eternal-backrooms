@@ -53,7 +53,7 @@ const char *ViewName(View view) {
 	return names[(int)view];
 }
 
-Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, cpuMaterials_) {
+Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, cpuMaterials_), probes_(rayPool_, cpuMaterials_) {
 	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
 	const int textureSize = 1024;
 	std::vector<Image> layers(materialCount);
@@ -103,7 +103,11 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	lightingProgram_.flashlightDirection = glGetUniformLocation(lightingProgram_.id, "flashlightDirection");
 	lightingProgram_.flashlightViewProjection = glGetUniformLocation(lightingProgram_.id, "flashlightViewProjection");
 	lightingProgram_.occlusionOn = glGetUniformLocation(lightingProgram_.id, "occlusionOn");
-	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows", "occlusion" });
+	lightingProgram_.giOn = glGetUniformLocation(lightingProgram_.id, "giOn");
+	lightingProgram_.probeCorner = glGetUniformLocation(lightingProgram_.id, "probeCorner");
+	lightingProgram_.probeSlotOffset = glGetUniformLocation(lightingProgram_.id, "probeSlotOffset");
+	SetSamplers(lightingProgram_.id,
+		{ "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows", "occlusion", "probeAtlas" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.bloomStrength = glGetUniformLocation(toneMapProgram_.id, "bloomStrength");
@@ -166,6 +170,13 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	SetWorldVertexLayout();
 	glBindVertexArray(0);
 	glUseProgram(0);
+
+	// The light probes' atlas, filtered bilinearly within each probe's map; 16-bit floats are plenty for irradiance.
+	// It starts empty: no probe traced yet.
+	probeAtlas_ = CreateTarget(GL_RGBA16F, GL_RGBA, GL_FLOAT, ProbeField::atlasWidth, ProbeField::atlasHeight);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ProbeField::atlasWidth, ProbeField::atlasHeight, GL_RGBA, GL_FLOAT, probes_.atlas());
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 }
 
 Renderer::~Renderer() {
@@ -177,6 +188,7 @@ Renderer::~Renderer() {
 	glDeleteBuffers(1, &waterBuffer_);
 	glDeleteSamplers(1, &rawDepthSampler_);
 	glDeleteTextures(1, &materials_);
+	glDeleteTextures(1, &probeAtlas_);
 	glDeleteProgram(gBufferProgram_.id);
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(specularBlendProgram_.id);
@@ -278,6 +290,22 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	scene.cameraPosition = camera.position;
 	scene.viewProjection = viewProjection;
 	scene.inverseViewProjection = inverseViewProjection;
+	scene.originCell = glm::i64vec2(origin.x, origin.z) * (int64_t)chunkCells;
+	scene.probes = settings.gi ? &probes_ : NULL;
+
+	// The light probes: the batch traced since the last frame is taken in and the next one begins, in the background,
+	// and the rows of the atlas that changed go to the GPU. Before the specular layer begins, as its rays read the
+	// probes too.
+	if (settings.gi) {
+		probes_.update(scene, world.seed());
+		int first, last;
+		probes_.takeChangedRows(first, last);
+		if (last > first) {
+			glBindTexture(GL_TEXTURE_2D, probeAtlas_);
+			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, first, ProbeField::atlasWidth, last - first, GL_RGBA, GL_FLOAT,
+				probes_.atlas() + (size_t)first * ProbeField::atlasWidth);
+		}
+	}
 
 	// The specular layer is traced on the CPU's worker threads while the GPU draws the G-buffer and lights it
 	if (settings.rayTracing) specular_.begin(width, height);
@@ -339,6 +367,14 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(6, GL_TEXTURE_2D_ARRAY, shadows_.panelMaps());
 	BindTexture(7, GL_TEXTURE_2D, ambientOcclusion_.texture());
 	glUniform1i(lightingProgram_.occlusionOn, settings.occlusion != Occlusion::Off ? 1 : 0);
+	// The probes' grid counted from the origin chunk's corner, as the shader counts cells, and where that corner's
+	// cell sits in the grid, which wraps around every 32 cells
+	const glm::ivec2 probeCorner = glm::ivec2(probes_.corner() - scene.originCell);
+	const glm::ivec2 probeSlotOffset((int)(scene.originCell.x & (ProbeField::size - 1)), (int)(scene.originCell.y & (ProbeField::size - 1)));
+	glUniform1i(lightingProgram_.giOn, settings.gi ? 1 : 0);
+	glUniform2iv(lightingProgram_.probeCorner, 1, &probeCorner[0]);
+	glUniform2iv(lightingProgram_.probeSlotOffset, 1, &probeSlotOffset[0]);
+	BindTexture(8, GL_TEXTURE_2D, probeAtlas_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 

@@ -29,6 +29,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | Shift | Run |
 | 1 | Ambient occlusion, in turn: GTAO (the default), off, SSAO |
 | 2 | Bloom on / off |
+| 3 | Light probes on / off: the light that bounces between the walls, floor and ceiling, ray traced on the CPU (off: a stand-in from the panels nearby) |
 | 4 | Ray tracing on / off: what mirrors, glass, water and wet floors show |
 | F | Flashlight on / off |
 | N | Noclip: fly through walls, floors and ceilings |
@@ -48,12 +49,14 @@ The program finds its shaders and assets from the source folder, so it runs from
 | `--flashlight` | Start with the flashlight on |
 | `--ao name` | Start with this ambient occlusion: `gtao` (the default), `ssao` or `off` |
 | `--bloom on\|off` | Start with bloom on (the default) or off |
+| `--gi on\|off` | Start with the light probes on (the default) or off |
 | `--rt on\|off` | Start with ray tracing on (the default) or off |
 | `--screenshot file.png [--frames n]` | Draw n frames (1 if not given) in a hidden window, save the last one as a PNG file, and quit |
 | `--rt-compare file.png [--frames n]` | As `--screenshot`, without ambient occlusion and ray tracing; then trace and shade the same picture on the CPU, print how far it is from the GPU's, and save both side by side with their difference |
-| `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass and the ray tracer's time and speed, and quit |
+| `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass, the ray tracer's time and speed and the light probes' update rate, and quit |
 
 The window title shows the frames per second, how long each rendering pass takes on the GPU, and how long the ray tracer took on the CPU, at what resolution, and how many rays a second it traced.
+It also shows how many light probes were updated a second, and how many rays a second they traced.
 
 ## Credits
 
