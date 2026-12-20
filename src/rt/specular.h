@@ -33,13 +33,12 @@ public:
 	// What a texel of the layer shows, as shaders/specular_blend.frag reads it
 	enum Class { Nothing = 0, MirrorClass = 1, GlassClass = 2, WaterClass = 3, WetClass = 4 };
 
-	Specular();     // starts the worker threads; needs an OpenGL context, for the layer's texture
-	~Specular();
+	// Traces on `pool`'s worker threads and shades with `textures`, which must outlive it. Needs an OpenGL context,
+	// for the layer's texture.
+	Specular(JobPool &pool, const MaterialTextures &textures);
+	~Specular();    // waits for the tiles being traced
 	Specular(const Specular &) = delete;
 	Specular &operator=(const Specular &) = delete;
-
-	// The CPU's copy of the materials' textures: the same layers as the GPU's (see render/renderer.cpp)
-	void loadMaterials(const std::vector<Image> &layers);
 
 	// This frame's snapshot: the renderer fills it in once the light grid is, with the lights and the camera
 	Scene &scene() { return scene_; }
@@ -76,8 +75,8 @@ private:
 	glm::vec3 outgoing(const Hit &hit, glm::vec3 direction, float travelled, float weight, int bounces, Medium medium) const;
 	glm::vec3 dielectric(const Hit &hit, glm::vec3 direction, float travelled, float weight, int bounces, Medium medium) const;
 
-	JobPool pool_;
-	MaterialTextures textures_;
+	JobPool &pool_;
+	const MaterialTextures &textures_;
 	Scene scene_;
 
 	int width_ = 0, height_ = 0;        // of the picture

@@ -53,7 +53,7 @@ const char *ViewName(View view) {
 	return names[(int)view];
 }
 
-Renderer::Renderer() {
+Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, cpuMaterials_) {
 	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
 	const int textureSize = 1024;
 	std::vector<Image> layers(materialCount);
@@ -69,7 +69,7 @@ Renderer::Renderer() {
 	layers[Glass] = MakeSolid(textureSize, glm::vec3(0.80f, 0.93f, 0.92f));
 	layers[Stem] = MakeSolid(textureSize, glm::vec3(0.22f, 0.42f, 0.16f));
 	materials_ = CreateTextureArray(layers);
-	specular_.loadMaterials(layers);
+	cpuMaterials_.build(layers);    // the same layers, for the ray tracer (rt/shade.h)
 
 	gBufferProgram_.id = LoadProgram("gbuffer.vert", "gbuffer.frag");
 	gBufferProgram_.viewProjection = glGetUniformLocation(gBufferProgram_.id, "viewProjection");

@@ -92,6 +92,9 @@ private:
 	AutoExposure autoExposure_;
 	float lastTime_ = 0.0f;    // the time of the last frame drawn, for the exposure's adaptation
 	GpuTimers timers_;
+	// The ray tracer's worker threads and its copy of the materials' textures, which its parts share
+	JobPool rayPool_;
+	MaterialTextures cpuMaterials_;
 	Specular specular_;
 
 	// The glass lily's mesh: its stem is drawn with the maze, its glass after the lighting (world/props.h)

@@ -72,7 +72,7 @@ bool ScreenRect(const glm::mat4 &viewProjection, glm::vec3 lo, glm::vec3 hi, glm
 
 }
 
-Specular::Specular() : pool_(JobPool::DefaultThreads()) {
+Specular::Specular(JobPool &pool, const MaterialTextures &textures) : pool_(pool), textures_(textures) {
 	scene_.lily = std::make_shared<const TracedMesh>(MakeGlassLily());
 	glGenTextures(1, &texture_);
 	glBindTexture(GL_TEXTURE_2D, texture_);
@@ -83,11 +83,8 @@ Specular::Specular() : pool_(JobPool::DefaultThreads()) {
 }
 
 Specular::~Specular() {
+	pool_.wait(batch_);
 	glDeleteTextures(1, &texture_);
-}
-
-void Specular::loadMaterials(const std::vector<Image> &layers) {
-	textures_.build(layers);
 }
 
 glm::vec3 Specular::pixelDirection(float x, float y, int width, int height) const {
