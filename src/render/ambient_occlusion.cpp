@@ -9,7 +9,7 @@
 static const int kernelSize = 16;    // samples per pixel, as in ssao.frag
 
 const char *OcclusionName(Occlusion occlusion) {
-	static const char *names[(int)Occlusion::count] = { "off", "ssao" };
+	static const char *names[(int)Occlusion::count] = { "off", "ssao", "gtao" };
 	return names[(int)occlusion];
 }
 
@@ -58,6 +58,17 @@ AmbientOcclusion::AmbientOcclusion() {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
+	gtaoProgram_.id = LoadProgram("fullscreen.vert", "gtao.frag");
+	gtaoProgram_.projection = glGetUniformLocation(gtaoProgram_.id, "projection");
+	gtaoProgram_.viewRotation = glGetUniformLocation(gtaoProgram_.id, "viewRotation");
+	SetSamplers(gtaoProgram_.id, { "gDepth", "gNormal" });
+
+	glGenSamplers(1, &linearSampler_);
+	glSamplerParameteri(linearSampler_, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glSamplerParameteri(linearSampler_, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glSamplerParameteri(linearSampler_, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glSamplerParameteri(linearSampler_, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
 	blurProgram_ = LoadProgram("fullscreen.vert", "ao_blur.frag");
 	SetSamplers(blurProgram_, { "raw" });
 	glUseProgram(0);
@@ -66,7 +77,9 @@ AmbientOcclusion::AmbientOcclusion() {
 AmbientOcclusion::~AmbientOcclusion() {
 	freeTargets();
 	glDeleteTextures(1, &noise_);
+	glDeleteSamplers(1, &linearSampler_);
 	glDeleteProgram(ssaoProgram_.id);
+	glDeleteProgram(gtaoProgram_.id);
 	glDeleteProgram(blurProgram_);
 }
 
@@ -118,6 +131,17 @@ void AmbientOcclusion::draw(Occlusion method, GLuint gDepth, GLuint gNormal, con
 		BindTexture(1, GL_TEXTURE_2D, gNormal);
 		BindTexture(2, GL_TEXTURE_2D, noise_);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
+	} else if (method == Occlusion::Gtao) {
+		glBindFramebuffer(GL_FRAMEBUFFER, rawBuffer_);
+		glUseProgram(gtaoProgram_.id);
+		const glm::mat3 viewRotation = glm::mat3(glm::inverse(projection) * viewProjection);    // of the view matrix
+		glUniformMatrix4fv(gtaoProgram_.projection, 1, GL_FALSE, &projection[0][0]);
+		glUniformMatrix3fv(gtaoProgram_.viewRotation, 1, GL_FALSE, &viewRotation[0][0]);
+		BindTexture(0, GL_TEXTURE_2D, gDepth);
+		BindTexture(1, GL_TEXTURE_2D, gNormal);
+		glBindSampler(0, linearSampler_);
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glBindSampler(0, 0);
 	}
 
 	glBindFramebuffer(GL_FRAMEBUFFER, blurredBuffer_);

@@ -4,13 +4,14 @@
 #include <glm/glm.hpp>
 
 // The ways of finding ambient occlusion (key 1)
-enum class Occlusion { Off, Ssao, count };
-const char *OcclusionName(Occlusion occlusion);    // as --ao takes it: "off", "ssao"
+enum class Occlusion { Off, Ssao, Gtao, count };
+const char *OcclusionName(Occlusion occlusion);    // as --ao takes it: "off", "ssao", "gtao"
 
 // Ambient occlusion: how much of the light that arrives from all around (the bounced light) still reaches each pixel,
 // judged from the depth buffer alone. Corners, the feet of walls and the floor round a pillar see less of the room
 // around them, so they get less of that light. It is found at half resolution, which is four times cheaper and looks
-// the same once blurred, and the blur does not cross depth edges.
+// the same once blurred, and the blur does not cross depth edges. Two methods, to compare: SSAO tests points in a
+// hemisphere around each pixel (ssao.frag); GTAO finds the horizons around it and integrates exactly (gtao.frag).
 class AmbientOcclusion {
 public:
 	AmbientOcclusion();     // needs an OpenGL context
@@ -35,10 +36,15 @@ private:
 	GLuint raw_ = 0, rawBuffer_ = 0;            // the occlusion before the blur
 	GLuint blurred_ = 0, blurredBuffer_ = 0;    // and after
 	GLuint noise_ = 0;                          // 4 x 4 random directions
+	GLuint linearSampler_ = 0;                  // reads the depth buffer with bilinear filtering, for GTAO
 
 	struct {
 		GLuint id = 0;
 		GLint projection, viewProjection, inverseViewProjection, cameraPosition;
 	} ssaoProgram_;
+	struct {
+		GLuint id = 0;
+		GLint projection, viewRotation;
+	} gtaoProgram_;
 	GLuint blurProgram_ = 0;
 };

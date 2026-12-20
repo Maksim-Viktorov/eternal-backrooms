@@ -32,7 +32,7 @@
 //   A / D               step sideways
 //   Mouse               look around (Tab releases the mouse, or captures it again)
 //   Shift               run
-//   1                   ambient occlusion: off, SSAO
+//   1                   ambient occlusion: off, SSAO, GTAO
 //   2                   bloom on / off
 //   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings

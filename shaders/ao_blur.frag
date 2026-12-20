@@ -3,6 +3,7 @@
 // The blur after the ambient occlusion: the mean of the 4 x 4 pixels around this one, which is exactly one tile of the
 // noise pattern, so the pattern averages out; but only of the pixels at about the same distance from the camera as
 // this one, so that the occlusion of a near pillar does not spread onto the wall behind it.
+// The mean is limited to 1 (open) only here, as GTAO's single pixels may be above 1 (see gtao.frag).
 
 in vec2 screenUV;
 out vec2 result;    // as the input: how open the pixel is, and its distance from the camera
@@ -23,5 +24,5 @@ void main() {
 			weights += w;
 		}
 	}
-	result = vec2(sum / weights, centre.g);    // weights >= 1: the pixel itself is among the 16
+	result = vec2(min(sum / weights, 1.0), centre.g);    // weights >= 1: the pixel itself is among the 16
 }
