@@ -102,3 +102,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(world_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME world COMMAND world_test)
+
+# Tests for the ray tracer
+add_executable(rt_test
+	tests/rt_test.cpp
+	src/rt/job_pool.cpp
+)
+target_include_directories(rt_test PRIVATE src/)
+target_link_libraries(rt_test Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(rt_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME rt COMMAND rt_test)
