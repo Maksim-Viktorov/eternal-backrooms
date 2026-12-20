@@ -88,7 +88,7 @@ struct FlightTest {
 	const float teleportAt = 120.0f, newMazeAt = 125.0f, stopAt = 130.0f;
 	bool teleported = false, newMaze = false;
 	int frames = 0, slowFrames = 0, slowestFrame = 0, bordersCrossed = 0;
-	double slowest = 0.0;    // seconds
+	double firstFrame = 0.0, slowest = 0.0;    // seconds
 };
 static FlightTest flight;
 
@@ -395,18 +395,25 @@ int main(int argc, char **argv)
 			glFinish();
 			double took = glfwGetTime() - now;
 			++flight.frames;
-			if (took > flight.slowest)
+			// The first frame is startup, not flight: it builds the first chunks on the spot, and the driver finishes
+			// preparing each pass the first time it is used. So it is reported on its own.
+			if (flight.frames == 1) flight.firstFrame = took;
+			else
 			{
-				flight.slowest = took;
-				flight.slowestFrame = flight.frames;
+				if (took > flight.slowest)
+				{
+					flight.slowest = took;
+					flight.slowestFrame = flight.frames;
+				}
+				if (took > 0.050) ++flight.slowFrames;
 			}
-			if (took > 0.050) ++flight.slowFrames;
 			if (simulatedTime >= flight.stopAt)
 			{
 				std::cout << "Flight test: " << flight.frames << " frames, " << simulatedTime << " s of flight at 7 m/s, "
 				          << flight.bordersCrossed << " chunk borders crossed, " << world->chunksBuilt() << " chunks built, "
 				          << world->chunksFreed() << " freed, " << world->chunksLoaded() << " loaded at the end\n"
-				          << "Slowest frame: " << flight.slowest * 1000.0 << " ms (frame " << flight.slowestFrame << "). Frames over 50 ms: "
+				          << "First frame (startup): " << flight.firstFrame * 1000.0 << " ms. After it, the slowest frame: "
+				          << flight.slowest * 1000.0 << " ms (frame " << flight.slowestFrame << "), and frames over 50 ms: "
 				          << flight.slowFrames << "\nGPU time per pass, average and slowest:";
 				const GpuTimers &timers = renderer->timers();
 				for (int pass = 0; pass < GpuTimers::passCount; ++pass) {
