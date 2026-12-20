@@ -165,6 +165,14 @@ Image MakePanel(int size) {
 	return image;
 }
 
+Image MakeSolid(int size, glm::vec3 colour) {
+	Image image = Blank(size);
+	for (int y = 0; y < size; ++y) {
+		for (int x = 0; x < size; ++x) SetPixel(image, x, y, colour);
+	}
+	return image;
+}
+
 // Whether the driver offers an OpenGL extension
 static bool HasExtension(const char *name) {
 	GLint count = 0;

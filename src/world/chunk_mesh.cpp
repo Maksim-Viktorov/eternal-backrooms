@@ -9,6 +9,11 @@ static const float materialRepeat[materialCount] = {
 	1.0f,     // PanelDiffuser: stretched over each panel instead
 	2.5f,     // Concrete
 	1.25f,    // PoolTiles: 8 x 8 tiles of 15.6 cm
+	2.5f,     // Mirror, Puddle, Water, Glass and Stem: plain colours, or (Puddle) coordinates of their own
+	2.5f,
+	2.5f,
+	2.5f,
+	2.5f,
 };
 
 // What each zone's walls and floors are made of

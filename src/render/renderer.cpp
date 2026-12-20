@@ -46,6 +46,11 @@ Renderer::Renderer() {
 	layers[PanelDiffuser] = MakePanel(textureSize);
 	layers[Concrete] = LoadImage(PROJECT_DIR "/assets/textures/concrete.jpg", textureSize);
 	layers[PoolTiles] = MakePoolTiles(textureSize);
+	layers[Mirror] = MakeSolid(textureSize, glm::vec3(0.06f, 0.065f, 0.07f));    // dark, so it is a dark gloss without the ray tracer
+	layers[Puddle] = layers[Carpet];                                             // the carpet under the water
+	layers[Water] = MakeSolid(textureSize, glm::vec3(0.55f, 0.70f, 0.72f));
+	layers[Glass] = MakeSolid(textureSize, glm::vec3(0.80f, 0.93f, 0.92f));
+	layers[Stem] = MakeSolid(textureSize, glm::vec3(0.22f, 0.42f, 0.16f));
 	materials_ = CreateTextureArray(layers);
 
 	gBufferProgram_.id = LoadProgram("gbuffer.vert", "gbuffer.frag");

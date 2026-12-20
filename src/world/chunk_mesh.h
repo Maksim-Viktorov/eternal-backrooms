@@ -8,9 +8,11 @@
 
 // A chunk's surfaces as one triangle mesh, so the whole chunk is a single draw call.
 
-// The materials, one layer each in the texture array
-enum Material { Wallpaper, Carpet, CeilingTiles, PanelDiffuser, Concrete, PoolTiles };
-const int materialCount = 6;
+// The materials, one layer each in the texture array.
+// Mirror and Puddle (a wet patch on the carpet) are reflective, Water and Glass are see-through, and Stem is the
+// stem of a glass lily; what the ray tracer adds to each is described in src/rt/.
+enum Material { Wallpaper, Carpet, CeilingTiles, PanelDiffuser, Concrete, PoolTiles, Mirror, Puddle, Water, Glass, Stem };
+const int materialCount = 11;
 
 struct WorldVertex {
 	glm::vec3 position;    // metres from the chunk's corner

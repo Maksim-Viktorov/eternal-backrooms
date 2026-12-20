@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glad/gl.h>
+#include <glm/glm.hpp>
 
 #include <cstdint>
 #include <string>
@@ -22,6 +23,7 @@ Image LoadImage(const std::string &path, int size);
 Image MakeWallpaper(int size);     // pale yellow wallpaper with thin stripes and small diamonds
 Image MakePoolTiles(int size);     // 8 x 8 white tiles with grey grout
 Image MakePanel(int size);         // a fluorescent ceiling panel: a metal frame round a diffuser
+Image MakeSolid(int size, glm::vec3 colour);    // one colour all over (sRGB, channels in 0..1)
 
 // A texture array of square colour images of the same size, one layer each.
 // The images are sRGB, so OpenGL turns them into linear colour when the shader reads them.

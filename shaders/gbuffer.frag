@@ -20,8 +20,9 @@ const float cellSize = 2.5;
 const int panelDiffuser = 3;         // the Material list in world/chunk_mesh.h
 
 // How rough each material is (0 a mirror, 1 fully matt), in the order of the Material list in world/chunk_mesh.h:
-// wallpaper, carpet, ceiling tiles, panel diffuser, concrete, pool tiles
-const float roughness[6] = float[6](0.7, 0.95, 0.9, 0.4, 0.8, 0.25);
+// wallpaper, carpet, ceiling tiles, panel diffuser, concrete, pool tiles, mirror, puddle (the carpet under it),
+// water, glass, stem
+const float roughness[11] = float[11](0.7, 0.95, 0.9, 0.4, 0.8, 0.25, 0.12, 0.95, 0.05, 0.05, 0.6);
 
 // Octahedral normal encoding (Cigolle et al. 2014): the unit sphere folded onto a square, two numbers per normal
 vec2 SignNotZero(vec2 v) {
