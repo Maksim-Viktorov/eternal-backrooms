@@ -14,7 +14,7 @@ class World;
 
 // The debug views (key 6): the final picture, or one of the things it is made of. shaders/debug.frag numbers
 // them the same way.
-enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, ShadowMaps, Map, count };
+enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Map, count };
 const char *ViewName(View view);    // as --view takes it: "final", "albedo", ...
 
 // What to draw, besides the maze itself
@@ -93,6 +93,6 @@ private:
 	} mapProgram_;
 	struct {
 		GLuint id = 0;
-		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn, occlusionOn;
+		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn, occlusionOn, bloomOn;
 	} debugProgram_;
 };

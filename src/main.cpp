@@ -38,8 +38,9 @@
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
-//   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, the shadow maps,
-//                       the map (the maze from above, chunks coloured by zone), and back to the final picture
+//   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
+//                       the shadow maps, the map (the maze from above, chunks coloured by zone), and back to the
+//                       final picture
 //   Esc                 quit
 //
 // Developer options
