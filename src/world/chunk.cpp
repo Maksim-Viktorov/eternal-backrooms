@@ -1,5 +1,6 @@
 #include <world/chunk.h>
 #include <world/hash.h>
+#include <world/props.h>
 
 #include <algorithm>
 #include <cmath>
@@ -258,6 +259,22 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
+	// Glass lilies: one in the showcase room, standing by its puddle, and some in the cells of the Overgrowth,
+	// each near a random corner of its cell
+	if (spawn) {
+		layout.props.push_back(Prop{ PropKind::GlassLily, glm::vec2(5.55f, 5.5f) });
+	} else if (layout.zone == Zone::Overgrowth) {
+		Rng props(Hash(seed, coord.x, coord.z, Purpose::Props));
+		for (int z = 0; z < n; ++z) {
+			for (int x = 0; x < n; ++x) {
+				if (!props.chance(0.06f)) continue;
+				glm::vec2 corner(props.chance(0.5f) ? 1.0f : -1.0f, props.chance(0.5f) ? 1.0f : -1.0f);
+				glm::vec2 offset = corner * (0.7f + 0.1f * glm::vec2(props.uniform(), props.uniform()));
+				layout.props.push_back(Prop{ PropKind::GlassLily, (glm::vec2(x, z) + 0.5f) * cellSize + offset });
+			}
+		}
+	}
+
 	// 4. Ceiling panels: one in every cell, or in every second cell of a large room
 	Rng lights(Hash(seed, coord.x, coord.z, Purpose::Lights));
 	for (const CellRect &r : rooms) {
@@ -381,9 +398,12 @@ std::vector<Rect> ChunkWalls(const ChunkLayout &layout) {
 		rects.push_back({ centre - glm::vec2(pillarSize / 2.0f), centre + glm::vec2(pillarSize / 2.0f) });
 	}
 
-	// Nobody walks into a pool
+	// Nobody walks into a pool, or through a lily
 	for (const glm::ivec4 &p : layout.pools) {
 		rects.push_back({ glm::vec2(p.x, p.y) * cellSize, glm::vec2(p.z, p.w) * cellSize });
+	}
+	for (const Prop &p : layout.props) {
+		rects.push_back({ p.position - glm::vec2(glassLilyRadius), p.position + glm::vec2(glassLilyRadius) });
 	}
 	return rects;
 }

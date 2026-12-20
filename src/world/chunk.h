@@ -53,6 +53,14 @@ inline bool operator==(const Puddle &a, const Puddle &b) {
 	return a.cell == b.cell && a.centre == b.centre && a.halfSize == b.halfSize && a.angle == b.angle;
 }
 
+// Things that stand in the maze; their meshes are made in world/props.cpp
+enum class PropKind : uint8_t { GlassLily };
+struct Prop {
+	PropKind kind;
+	glm::vec2 position;    // where it stands on the floor, in metres from the chunk's corner
+};
+inline bool operator==(const Prop &a, const Prop &b) { return a.kind == b.kind && a.position == b.position; }
+
 // Where a point (metres from the chunk's corner) is in a puddle's own coordinates, in which its half sizes are 1
 glm::vec2 PuddleLocal(const Puddle &puddle, glm::vec2 point);
 
@@ -91,6 +99,11 @@ struct ChunkLayout {
 	// the inside of a room and leaves a ring of floor round it, so the room's doorways stay connected.
 	std::vector<glm::ivec4> pools;
 
+	// What stands in the chunk: glass lilies in the Overgrowth and the showcase room. Each stands near a corner of
+	// a cell, at least 0.6 m from the lines through the cell's middle, so walking straight from one cell's middle to
+	// the next never meets one.
+	std::vector<Prop> props;
+
 	// Each cell's ceiling panel, and the pattern a flickering one follows
 	Light light[chunkCells][chunkCells] = {};
 	uint8_t flicker[chunkCells][chunkCells] = {};
@@ -118,6 +131,7 @@ const int showcaseCells = 4;
 // A post is the short square column that closes a wall's end, or fills the corner where walls meet.
 bool PostAt(const ChunkLayout &layout, int x, int z);
 
-// The chunk's walls, posts, pillars and pools as rectangles for collision, in metres from the chunk's corner.
-// They cover exactly the walls, posts and pillars that the chunk's mesh draws, and the pools, and nothing outside the chunk.
+// The chunk's walls, posts, pillars, pools and props as rectangles for collision, in metres from the chunk's corner.
+// They cover exactly the walls, posts and pillars that the chunk's mesh draws, the pools, and a square round each prop,
+// and nothing outside the chunk.
 std::vector<Rect> ChunkWalls(const ChunkLayout &layout);

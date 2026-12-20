@@ -46,6 +46,7 @@ add_executable(backrooms
 	src/world/chunk.cpp
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
+	src/world/props.cpp
 	src/world/world.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
@@ -96,6 +97,7 @@ add_executable(world_test
 	src/world/chunk.cpp
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
+	src/world/props.cpp
 )
 target_include_directories(world_test PRIVATE src/)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

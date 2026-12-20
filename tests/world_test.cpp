@@ -4,12 +4,16 @@
 #include <world/chunk.h>
 #include <world/chunk_mesh.h>
 #include <world/hash.h>
+#include <world/props.h>
 #include <app/player.h>    // playerRadius
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <iostream>
+#include <map>
+#include <utility>
 #include <vector>
 
 static int failures = 0;
@@ -39,7 +43,8 @@ static bool SameLayout(const ChunkLayout &a, const ChunkLayout &b) {
 		&& std::memcmp(a.mirrorX, b.mirrorX, sizeof a.mirrorX) == 0
 		&& std::memcmp(a.mirrorZ, b.mirrorZ, sizeof a.mirrorZ) == 0
 		&& a.puddles == b.puddles
-		&& a.pools == b.pools;
+		&& a.pools == b.pools
+		&& a.props == b.props;
 }
 
 // Rounding down also for negative numbers, and value noise that stays in [0, 1) and changes gradually
@@ -192,7 +197,7 @@ static std::vector<Rect> BlockWalls(const ChunkLayout chunks[2][2]) {
 static void TestWalkingMatchesLayout() {
 	const int n = chunkCells, size = 2 * n;
 	int walks = 0, wrongOpen = 0, wrongClosed = 0, blockedCentres = 0;
-	bool sawPillars = false, sawPools = false;
+	bool sawPillars = false, sawPools = false, sawProps = false;
 	for (uint64_t seed = 1; seed <= 12; ++seed) {
 		for (ChunkCoord origin : { ChunkCoord{ -1, -1 }, ChunkCoord{ 4, 9 }, ChunkCoord{ 25000, 0 } }) {
 			ChunkLayout chunks[2][2];
@@ -201,6 +206,7 @@ static void TestWalkingMatchesLayout() {
 					chunks[bz][bx] = GenerateChunk(seed, { origin.x + bx, origin.z + bz });
 					if (!chunks[bz][bx].pillars.empty()) sawPillars = true;
 					if (!chunks[bz][bx].pools.empty()) sawPools = true;
+					if (!chunks[bz][bx].props.empty()) sawProps = true;
 				}
 			}
 			std::vector<Rect> walls = BlockWalls(chunks);
@@ -240,6 +246,7 @@ static void TestWalkingMatchesLayout() {
 	}
 	CHECK(sawPillars);
 	CHECK(sawPools);
+	CHECK(sawProps);
 	CHECK(walks > 10000);
 	CHECK(wrongOpen == 0);
 	CHECK(wrongClosed == 0);
@@ -397,6 +404,69 @@ static void TestPools() {
 	CHECK(landing);
 }
 
+// Glass lilies stand only in the Overgrowth and the showcase room, inside their cell and clear of its walls,
+// and at least 0.6 m from the lines through the middle of their cell
+static void TestProps() {
+	bool zones = true, placed = true;
+	int props = 0;
+	for (uint64_t seed = 1; seed <= 10; ++seed) {
+		for (int64_t z = -5; z <= 5; ++z) {
+			for (int64_t x = -5; x <= 5; ++x) {
+				ChunkLayout c = GenerateChunk(seed, { x, z });
+				for (const Prop &p : c.props) {
+					++props;
+					if (c.zone != Zone::Overgrowth && !(x == 0 && z == 0)) zones = false;
+					glm::vec2 cell = glm::floor(p.position / cellSize);
+					glm::vec2 fromMiddle = glm::abs(p.position - (cell + 0.5f) * cellSize);
+					float clearance = 0.5f * cellSize - 0.5f * wallThickness - glassLilyRadius;
+					if (fromMiddle.x < 0.6f || fromMiddle.y < 0.6f || fromMiddle.x > clearance || fromMiddle.y > clearance) placed = false;
+				}
+			}
+		}
+	}
+	CHECK(props > 0);
+	CHECK(zones);
+	CHECK(placed);
+}
+
+// Each part of the glass lily's mesh (the stem, and the glass) is closed, so a ray that goes into the glass comes out
+// again: every edge is shared by exactly two triangles, which cross it in opposite directions. Its triangles face
+// outwards (the volume they enclose is positive), and every vertex's normal agrees with the triangles around it.
+static void TestGlassLily() {
+	PropMesh lily = MakeGlassLily();
+	const ChunkMesh &m = lily.mesh;
+	bool closed = true, outwards = true, smooth = true, finite = true, materials = true;
+	for (int part = 0; part < 2; ++part) {
+		size_t begin = part == 0 ? 0 : lily.opaqueIndices, end = part == 0 ? lily.opaqueIndices : m.indices.size();
+		std::map<std::pair<uint32_t, uint32_t>, int> edges;
+		double volume = 0.0;
+		for (size_t k = begin; k < end; k += 3) {
+			uint32_t v[3] = { m.indices[k], m.indices[k + 1], m.indices[k + 2] };
+			glm::vec3 a = m.vertices[v[0]].position, b = m.vertices[v[1]].position, c = m.vertices[v[2]].position;
+			glm::vec3 n = glm::cross(b - a, c - a);
+			volume += glm::dot(a, glm::cross(b, c)) / 6.0;    // the divergence theorem, a tetrahedron at a time
+			for (int i = 0; i < 3; ++i) {
+				++edges[std::make_pair(v[i], v[(i + 1) % 3])];
+				if (glm::dot(n, m.vertices[v[i]].normal) <= 0.0f) smooth = false;
+				if (std::isnan(m.vertices[v[i]].position.x) || std::isnan(m.vertices[v[i]].normal.x)) finite = false;
+				if ((int)(m.vertices[v[i]].material + 0.5f) != (part == 0 ? Stem : Glass)) materials = false;
+			}
+		}
+		for (const auto &e : edges) {
+			auto reverse = edges.find(std::make_pair(e.first.second, e.first.first));
+			if (e.second != 1 || reverse == edges.end() || reverse->second != 1) closed = false;
+		}
+		if (volume <= 0.0) outwards = false;
+		std::cout << (part == 0 ? "The lily's stem: " : "Its glass bud: ") << (end - begin) / 3 << " triangles, "
+			<< volume * 1e6 << " cubic centimetres" << std::endl;
+	}
+	CHECK(closed);
+	CHECK(outwards);
+	CHECK(smooth);
+	CHECK(finite);
+	CHECK(materials);
+}
+
 // The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front),
 // none is degenerate, and nothing lies outside the chunk, above the ceiling or below the pools' floors
 static void TestMesh() {
@@ -478,6 +548,8 @@ int main() {
 	TestMirrors();
 	TestPuddles();
 	TestPools();
+	TestProps();
+	TestGlassLily();
 	TestMesh();
 	TestPanelBrightness();
 	TestZoneShares();
