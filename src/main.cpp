@@ -12,6 +12,7 @@
 #include <world/hash.h>
 #include <world/world.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -54,6 +55,9 @@
 //   --bloom on|off                       start with bloom on (the default) or off
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
+//   --rt-compare file.png [--frames n]   as --screenshot, but without ambient occlusion, which the CPU does not have;
+//                                        then trace and shade the same picture on the CPU, print how far it is from
+//                                        the lighting pass's, and save the two side by side with their difference
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
 //                                        fly 5 s more, in a hidden window and 1/60 s steps; print the slowest frame, quit
 
@@ -152,6 +156,69 @@ static bool SaveScreenshot(const char *path, int width, int height) {
 	return true;
 }
 
+// For --rt-compare: the lighting pass's HDR picture against the same picture traced and shaded on the CPU, compared
+// by luminance. Prints how far apart they are, and saves the GPU's picture, the CPU's, and where they differ (red where
+// the CPU's is brighter, blue where darker, full at 25% apart) side by side as a PNG file.
+static bool CompareWithCpu(Renderer &renderer, const char *path, int width, int height)
+{
+	std::vector<glm::vec3> gpu, cpu;
+	renderer.readHdr(gpu);
+	auto start = std::chrono::steady_clock::now();
+	renderer.specular().renderDirect(width, height, cpu);
+	double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+	auto luminance = [](glm::vec3 c) { return glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f)); };
+	const size_t count = gpu.size();
+	double sumGpu = 0.0, sumCpu = 0.0, sumError = 0.0;
+	size_t over5 = 0, over20 = 0;
+	std::vector<float> relative(count);
+	for (size_t i = 0; i < count; ++i)
+	{
+		float g = luminance(gpu[i]), c = luminance(cpu[i]);
+		sumGpu += g;
+		sumCpu += c;
+		sumError += std::fabs(c - g);
+		relative[i] = (c - g) / (g + 0.01f);    // dark pixels are not judged by tiny differences
+		if (std::fabs(relative[i]) > 0.05f) ++over5;
+		if (std::fabs(relative[i]) > 0.20f) ++over20;
+	}
+	std::cout << std::fixed << std::setprecision(2) << "Traced and shaded " << width << " x " << height << " pixels on the CPU in "
+		<< seconds << " s. Against the GPU's picture: mean difference " << 100.0 * sumError / sumGpu
+		<< "% of the mean luminance; the CPU's is " << 100.0 * (sumCpu / sumGpu - 1.0) << "% brighter overall; "
+		<< 100.0 * over5 / count << "% of pixels differ by more than 5%, " << 100.0 * over20 / count << "% by more than 20%"
+		<< std::endl;
+
+	// The same exposure for both, putting their mean luminance at mid-grey, then gamma
+	const float exposure = 0.18f * (float)count / (float)sumGpu;
+	auto toByte = [](float v) { return (uint8_t)(255.0f * std::pow(glm::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f) + 0.5f); };
+	std::vector<uint8_t> image((size_t)3 * width * height * 3);
+	for (int y = 0; y < height; ++y)
+	{
+		for (int x = 0; x < width; ++x)
+		{
+			size_t i = (size_t)y * width + x;
+			glm::vec3 panels[3] = {
+				glm::vec3(1.0f) - glm::exp(-gpu[i] * exposure),
+				glm::vec3(1.0f) - glm::exp(-cpu[i] * exposure),
+				relative[i] > 0.0f ? glm::vec3(glm::min(1.0f, 4.0f * relative[i]), 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, glm::min(1.0f, -4.0f * relative[i])),
+			};
+			for (int p = 0; p < 3; ++p)
+			{
+				uint8_t *out = &image[((size_t)y * 3 * width + p * width + x) * 3];
+				for (int k = 0; k < 3; ++k) out[k] = toByte(panels[p][k]);
+			}
+		}
+	}
+	stbi_flip_vertically_on_write(1);
+	if (!stbi_write_png(path, 3 * width, height, 3, image.data(), 3 * width * 3))
+	{
+		std::cerr << "Failed to save the comparison " << path << std::endl;
+		return false;
+	}
+	std::cout << "Saved the comparison " << path << " (the GPU's picture, the CPU's, and their difference)" << std::endl;
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	// Developer options (see the top of this file)
@@ -159,6 +226,7 @@ int main(int argc, char **argv)
 	const Pose *pose = &poses[0];
 	const char *screenshotFile = NULL;
 	int screenshotFrames = 1;
+	bool compareWithCpu = false;    // --rt-compare: the screenshot is a comparison
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
@@ -206,14 +274,21 @@ int main(int argc, char **argv)
 		else if (arg == "--bloom" && i + 1 < argc && (std::string(argv[i + 1]) == "on" || std::string(argv[i + 1]) == "off"))
 			renderSettings.bloom = std::string(argv[++i]) == "on";
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
+		else if (arg == "--rt-compare" && i + 1 < argc)
+		{
+			screenshotFile = argv[++i];
+			compareWithCpu = true;
+		}
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
+
+	if (compareWithCpu) renderSettings.occlusion = Occlusion::Off;
 
 	// Initialise GLFW
 	if (!glfwInit())
@@ -415,7 +490,8 @@ int main(int argc, char **argv)
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
 		{
-			if (!SaveScreenshot(screenshotFile, width, height)) exitCode = 1;
+			bool saved = compareWithCpu ? CompareWithCpu(*renderer, screenshotFile, width, height) : SaveScreenshot(screenshotFile, width, height);
+			if (!saved) exitCode = 1;
 			glfwSetWindowShouldClose(window, GL_TRUE);
 		}
 

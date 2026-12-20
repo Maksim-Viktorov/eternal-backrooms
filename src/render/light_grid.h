@@ -33,6 +33,9 @@ public:
 	// The cell of texel (0, 0), counted in cells from the corner of the origin chunk
 	glm::ivec2 corner() const { return corner_; }
 
+	// The texels as last uploaded, row by row (for the ray tracer's snapshot)
+	const glm::vec4 *texels() const { return texels_.data(); }
+
 private:
 	GLuint texture_ = 0;
 	glm::ivec2 corner_ = glm::ivec2(0);

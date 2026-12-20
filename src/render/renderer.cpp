@@ -52,6 +52,7 @@ Renderer::Renderer() {
 	layers[Glass] = MakeSolid(textureSize, glm::vec3(0.80f, 0.93f, 0.92f));
 	layers[Stem] = MakeSolid(textureSize, glm::vec3(0.22f, 0.42f, 0.16f));
 	materials_ = CreateTextureArray(layers);
+	specular_.loadMaterials(layers);
 
 	gBufferProgram_.id = LoadProgram("gbuffer.vert", "gbuffer.frag");
 	gBufferProgram_.viewProjection = glGetUniformLocation(gBufferProgram_.id, "viewProjection");
@@ -195,6 +196,22 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	if (settings.flashlight) shadows_.drawFlashlight(world, flashlightViewProjection);
 	timers_.end();
 
+	// The ray tracer's snapshot of the maze around the camera: the light grid's cells, and the lights and the camera
+	// as the GPU has them this frame
+	const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
+	const glm::vec3 flashlight = settings.flashlight ? flashlightLight : glm::vec3(0.0f);
+	Scene &scene = specular_.scene();
+	const ChunkCoord origin = world.origin();
+	scene.build(gridCorner, [&](glm::ivec2 chunk) { return world.layoutAt(ChunkCoord{ origin.x + chunk.x, origin.z + chunk.y }); },
+		lightGrid_.texels());
+	scene.panelLight = panelLight;
+	scene.bounceLight = bounceLight;
+	scene.flashlightLight = flashlight;
+	scene.flashlightPosition = flashlightPosition;
+	scene.flashlightDirection = forward;
+	scene.cameraPosition = camera.position;
+	scene.inverseViewProjection = inverseViewProjection;
+
 	// 1. The G-buffer
 	timers_.begin(GpuTimers::GBuffer);
 	glBindFramebuffer(GL_FRAMEBUFFER, gBuffer_);
@@ -228,13 +245,11 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glViewport(0, 0, width, height);
 	glDisable(GL_DEPTH_TEST);
 	glUseProgram(lightingProgram_.id);
-	const glm::mat4 inverseViewProjection = glm::inverse(viewProjection);
 	glUniformMatrix4fv(lightingProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
 	glUniform3fv(lightingProgram_.cameraPosition, 1, &camera.position[0]);
 	glUniform2iv(lightingProgram_.gridCorner, 1, &gridCorner[0]);
 	glUniform3fv(lightingProgram_.panelLight, 1, &panelLight[0]);
 	glUniform3fv(lightingProgram_.bounceLight, 1, &bounceLight[0]);
-	const glm::vec3 flashlight = settings.flashlight ? flashlightLight : glm::vec3(0.0f);
 	glUniform3fv(lightingProgram_.flashlightLight, 1, &flashlight[0]);
 	glUniform3fv(lightingProgram_.flashlightPosition, 1, &flashlightPosition[0]);
 	glUniform3fv(lightingProgram_.flashlightDirection, 1, &forward[0]);
@@ -310,6 +325,16 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 
 	glBindVertexArray(0);
 	glEnable(GL_DEPTH_TEST);
+}
+
+void Renderer::readHdr(std::vector<glm::vec3> &pixels) const {
+	pixels.resize((size_t)width_ * height_);
+	GLint previous = 0;
+	glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, hdrBuffer_);
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	glReadPixels(0, 0, width_, height_, GL_RGB, GL_FLOAT, pixels.data());
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)previous);
 }
 
 void Renderer::renderMap(const World &world, const Camera &camera, GLuint target, int width, int height) {

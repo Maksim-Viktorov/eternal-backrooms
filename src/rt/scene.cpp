@@ -21,6 +21,9 @@ void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm
 	const int n = chunkCells;
 	this->corner = corner;
 	cells.assign(size * size, Cell());
+	if (lightTexels != NULL) {
+		for (int i = 0; i < size * size; ++i) cells[i].bounce = lightTexels[i].a;    // also where no chunk is loaded
+	}
 	puddles.clear();
 	props.clear();
 	struct Found {
@@ -77,7 +80,6 @@ void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm
 						const glm::vec4 &texel = lightTexels[i];
 						c.brightness = texel.r;
 						if (texel.g > 0.5f) f |= shadowMap;
-						c.bounce = texel.a;
 					} else {
 						c.brightness = PanelBrightness(l.light[z][x], l.flicker[z][x], 0.0f);
 					}

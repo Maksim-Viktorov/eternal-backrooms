@@ -43,6 +43,12 @@ add_executable(backrooms
 	src/render/shader.cpp
 	src/render/shadows.cpp
 	src/render/texture.cpp
+	src/rt/bvh.cpp
+	src/rt/job_pool.cpp
+	src/rt/scene.cpp
+	src/rt/shade.cpp
+	src/rt/specular.cpp
+	src/rt/trace.cpp
 	src/world/chunk.cpp
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp

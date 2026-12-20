@@ -7,9 +7,12 @@
 #include <render/gpu_timers.h>
 #include <render/light_grid.h>
 #include <render/shadows.h>
+#include <rt/specular.h>
 
 #include <glad/gl.h>
 #include <glm/glm.hpp>
+
+#include <vector>
 
 class World;
 
@@ -56,6 +59,12 @@ public:
 	// How long each pass of render() takes on the GPU
 	const GpuTimers &timers() const { return timers_; }
 
+	// The ray tracer's part of the frame, with its snapshot of the last frame drawn
+	Specular &specular() { return specular_; }
+
+	// The last frame's lit picture in HDR, before bloom and tone mapping: width x height pixels, rows from the bottom
+	void readHdr(std::vector<glm::vec3> &pixels) const;
+
 private:
 	void resize(int width, int height);    // (re)creates the render targets
 	void freeTargets();
@@ -79,6 +88,7 @@ private:
 	AutoExposure autoExposure_;
 	float lastTime_ = 0.0f;    // the time of the last frame drawn, for the exposure's adaptation
 	GpuTimers timers_;
+	Specular specular_;
 
 	struct {
 		GLuint id = 0;
