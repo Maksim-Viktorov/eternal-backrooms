@@ -27,11 +27,13 @@ The program finds its shaders and assets from the source folder, so it runs from
 | A / D | Step sideways |
 | Mouse | Look around |
 | Shift | Run |
+| 1 | Ambient occlusion, in turn: GTAO (the default), off, SSAO |
+| 2 | Bloom on / off |
 | F | Flashlight on / off |
 | N | Noclip: fly through walls, floors and ceilings |
 | T | Teleport 1,000,000 m east |
 | G | A new maze, from a new random seed |
-| 6 | The next debug view: albedo, normals, roughness, emission, depth, the shadow maps, the map (the maze from above, each chunk coloured by its zone), then the final picture again |
+| 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the map (the maze from above, each chunk coloured by its zone), then the final picture again |
 | Tab | Release or capture the mouse |
 | Esc | Quit |
 
@@ -41,8 +43,10 @@ The program finds its shaders and assets from the source folder, so it runs from
 | --- | --- |
 | `--seed n` | Build the maze from seed n (1 if not given) |
 | `--pose name` | Start from a named viewpoint: `start` (the default), `corridor`, `pool` (the Flooded Tiles), `dark` (the Dark Sector) or `pillars` (the Pillar Hall) |
-| `--view name` | Start in a debug view: `final` (the default), `albedo`, `normals`, `roughness`, `emission`, `depth`, `shadows` or `map` |
+| `--view name` | Start in a debug view: `final` (the default), `albedo`, `normals`, `roughness`, `emission`, `depth`, `ao`, `bloom`, `shadows` or `map` |
 | `--flashlight` | Start with the flashlight on |
+| `--ao name` | Start with this ambient occlusion: `gtao` (the default), `ssao` or `off` |
+| `--bloom on\|off` | Start with bloom on (the default) or off |
 | `--screenshot file.png [--frames n]` | Draw n frames (1 if not given) in a hidden window, save the last one as a PNG file, and quit |
 | `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame and the GPU time of each pass, and quit |
 
