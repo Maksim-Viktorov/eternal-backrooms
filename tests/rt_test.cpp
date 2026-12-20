@@ -9,6 +9,7 @@
 #include <world/chunk_mesh.h>
 #include <world/props.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -240,7 +241,10 @@ static void TestTraceMatchesMeshes() {
 	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
 	int rays = 0, hits = 0, wrong = 0, shadowRays = 0, wrongShadows = 0;
 	int perMaterial[materialCount] = {};
-	double traceSeconds = 0.0;
+	// The speed: each block's rays traced again, in bulk, on one thread and on the job pool's threads
+	JobPool pool(JobPool::DefaultThreads());
+	const int repeats = 20;
+	double oneThreadSeconds = 0.0, poolSeconds = 0.0, timedRays = 0.0;
 	Block block;
 	for (const Place &place : places) {
 		BuildBlock(place.seed, place.origin, block);
@@ -258,6 +262,7 @@ static void TestTraceMatchesMeshes() {
 		auto pick = [&](const std::vector<glm::ivec2> &cells) { return cells[std::uniform_int_distribution<size_t>(0, cells.size() - 1)(random)]; };
 		auto jitter = [&](float size) { return glm::vec3(unit(random) - 0.5f, unit(random) - 0.5f, unit(random) - 0.5f) * size; };
 
+		std::vector<Ray> blockRays;
 		for (int n = 0; n < 4000; ++n) {
 			// A target to aim at, or none
 			int kind = (int)(unit(random) * 8.0f);
@@ -295,15 +300,14 @@ static void TestTraceMatchesMeshes() {
 			if (glm::length(direction) < 0.05f) continue;
 			const Ray ray = MakeRay(origin, glm::normalize(direction));
 			++rays;
+			blockRays.push_back(ray);
 
 			const float tMax = 30.0f;
 			float tExpected = tMax;
 			Bvh::Hit expected;
 			bool expectHit = block.everything.intersect(ray, 0.0f, tExpected, expected);
 			Hit hit;
-			auto start = std::chrono::steady_clock::now();
 			bool got = Trace(scene, ray, 0.0f, tMax, hit);
-			traceSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 			std::string problem;
 			if (got != expectHit) {
 				problem = got ? "a hit where the meshes have none" : "no hit where the meshes have one";
@@ -340,10 +344,38 @@ static void TestTraceMatchesMeshes() {
 			++shadowRays;
 			if (Blocked(scene, origin, origin + ray.direction * length) != shadowExpected) ++wrongShadows;
 		}
+
+		// The block's rays again, timed: hits are counted so that the tracing cannot be left out
+		std::atomic<int> found(0);
+		auto traceSome = [&](size_t first, size_t last) {
+			int n = 0;
+			for (size_t i = first; i < last; ++i) {
+				Hit hit;
+				n += Trace(scene, blockRays[i], 0.0f, 30.0f, hit) ? 1 : 0;
+			}
+			found += n;
+		};
+		auto start = std::chrono::steady_clock::now();
+		for (int r = 0; r < repeats; ++r) traceSome(0, blockRays.size());
+		oneThreadSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		start = std::chrono::steady_clock::now();
+		JobPool::Batch batch;
+		const size_t perJob = 256;
+		for (int r = 0; r < repeats; ++r) {
+			for (size_t first = 0; first < blockRays.size(); first += perJob) {
+				pool.submit(JobPool::Frame, batch, [&, first] { traceSome(first, std::min(first + perJob, blockRays.size())); });
+			}
+		}
+		pool.wait(batch);
+		poolSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		CHECK(found == 2 * repeats * (int)std::count_if(blockRays.begin(), blockRays.end(), [&](const Ray &ray) { Hit hit; return Trace(scene, ray, 0.0f, 30.0f, hit); }));
+		timedRays += (double)repeats * blockRays.size();
 	}
 	std::cout << "Traced " << rays << " rays in " << places.size() << " blocks of the maze: " << hits << " hit, " << wrong
-		<< " differ from the meshes; " << wrongShadows << " of " << shadowRays << " shadow rays differ. "
-		<< rays / traceSeconds / 1e6 << " million rays a second on one thread" << std::endl;
+		<< " differ from the meshes; " << wrongShadows << " of " << shadowRays << " shadow rays differ" << std::endl;
+	std::cout << "Speed, tracing them " << repeats << " times more (without shading): " << timedRays / oneThreadSeconds / 1e6
+		<< " million rays a second on one thread, " << timedRays / poolSeconds / 1e6 << " million on " << pool.threads()
+		<< " worker threads and the one waiting for them" << std::endl;
 	std::cout << "Hits by material:";
 	for (int m = 0; m < materialCount; ++m) std::cout << " " << materialNames[m] << " " << perMaterial[m] << (m + 1 < materialCount ? "," : "\n");
 	CHECK(wrong == 0);
