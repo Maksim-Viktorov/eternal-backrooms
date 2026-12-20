@@ -35,7 +35,9 @@ static bool SameLayout(const ChunkLayout &a, const ChunkLayout &b) {
 		&& std::memcmp(a.cornerPost, b.cornerPost, sizeof a.cornerPost) == 0
 		&& std::memcmp(a.light, b.light, sizeof a.light) == 0
 		&& std::memcmp(a.flicker, b.flicker, sizeof a.flicker) == 0
-		&& a.pillars == b.pillars;
+		&& a.pillars == b.pillars
+		&& std::memcmp(a.mirrorX, b.mirrorX, sizeof a.mirrorX) == 0
+		&& std::memcmp(a.mirrorZ, b.mirrorZ, sizeof a.mirrorZ) == 0;
 }
 
 // Rounding down also for negative numbers, and value noise that stays in [0, 1) and changes gradually
@@ -273,6 +275,43 @@ static void TestPillarsInside() {
 	CHECK(inside);
 }
 
+// Mirrors are only on faces of walls that exist, and only on faces that look into the chunk. The showcase room
+// always has one, and some chunks of the Yellow Rooms have a mirror corridor, but no other zone has mirrors.
+static void TestMirrors() {
+	const int n = chunkCells;
+	bool onWalls = true, inward = true, showcase = true, onlyYellow = true;
+	int corridors = 0, chunks = 0;
+	for (uint64_t seed = 1; seed <= 20; ++seed) {
+		for (int64_t z = -5; z <= 5; ++z) {
+			for (int64_t x = -5; x <= 5; ++x) {
+				ChunkLayout c = GenerateChunk(seed, { x, z });
+				int faces = 0;
+				for (int i = 0; i < n; ++i) {
+					for (int j = 0; j <= n; ++j) {
+						if (c.mirrorX[i][j] && !c.wallX[i][j]) onWalls = false;
+						if (c.mirrorZ[j][i] && !c.wallZ[j][i]) onWalls = false;
+						if ((j == 0 && ((c.mirrorX[i][j] | c.mirrorZ[j][i]) & 1)) || (j == n && ((c.mirrorX[i][j] | c.mirrorZ[j][i]) & 2))) inward = false;
+						if (c.mirrorX[i][j] || c.mirrorZ[j][i]) ++faces;
+					}
+				}
+				bool spawn = x == 0 && z == 0;
+				if (spawn && faces == 0) showcase = false;
+				if (!spawn && faces > 0) {
+					++corridors;
+					if (c.zone != Zone::YellowRooms) onlyYellow = false;
+				}
+				++chunks;
+			}
+		}
+	}
+	CHECK(onWalls);
+	CHECK(inward);
+	CHECK(showcase);
+	CHECK(onlyYellow);
+	CHECK(corridors > 0);
+	std::cout << corridors << " of " << chunks << " chunks have a mirror corridor" << std::endl;
+}
+
 // The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front),
 // none is degenerate, and nothing lies outside the chunk or above the ceiling
 static void TestMesh() {
@@ -351,6 +390,7 @@ int main() {
 	TestWalkingMatchesLayout();
 	TestShowcaseRoom();
 	TestPillarsInside();
+	TestMirrors();
 	TestMesh();
 	TestPanelBrightness();
 	TestZoneShares();

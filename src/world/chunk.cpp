@@ -193,6 +193,38 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
+	// A mirror corridor, now and then in the Yellow Rooms: one long side of a corridor is a mirror, wherever it has
+	// a wall. The showcase room always has a mirror on its west wall.
+	if (spawn) {
+		for (int z = 0; z < showcaseCells; ++z) {
+			if (layout.wallX[z][0]) layout.mirrorX[z][0] |= 2;
+		}
+	} else if (layout.zone == Zone::YellowRooms) {
+		Rng mirrors(Hash(seed, coord.x, coord.z, Purpose::Mirrors));
+		const CellRect *longest = NULL;
+		for (const CellRect &r : rooms) {
+			int length = std::max(r.x1 - r.x0, r.z1 - r.z0);
+			bool corridor = r.x1 - r.x0 == 1 || r.z1 - r.z0 == 1;
+			if (corridor && length >= 4 && (longest == NULL || length > std::max(longest->x1 - longest->x0, longest->z1 - longest->z0))) longest = &r;
+		}
+		if (longest != NULL && mirrors.chance(0.2f)) {
+			const CellRect &r = *longest;
+			bool lowSide = mirrors.chance(0.5f);
+			if (r.z1 - r.z0 == 1) {
+				// Along x: the wall on its north side (z0), whose face towards +z looks in, or on its south side (z1)
+				for (int x = r.x0; x < r.x1; ++x) {
+					if (lowSide && layout.wallZ[r.z0][x]) layout.mirrorZ[r.z0][x] |= 2;
+					if (!lowSide && layout.wallZ[r.z1][x]) layout.mirrorZ[r.z1][x] |= 1;
+				}
+			} else {
+				for (int z = r.z0; z < r.z1; ++z) {
+					if (lowSide && layout.wallX[z][r.x0]) layout.mirrorX[z][r.x0] |= 2;
+					if (!lowSide && layout.wallX[z][r.x1]) layout.mirrorX[z][r.x1] |= 1;
+				}
+			}
+		}
+	}
+
 	// 4. Ceiling panels: one in every cell, or in every second cell of a large room
 	Rng lights(Hash(seed, coord.x, coord.z, Purpose::Lights));
 	for (const CellRect &r : rooms) {

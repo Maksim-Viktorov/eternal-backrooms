@@ -122,8 +122,8 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 		for (int x = 0; x <= n; ++x) {
 			if (!layout.wallX[z][x]) continue;
 			glm::vec3 lo(glm::max(x * s - t, 0.0f), 0.0f, z * s + t), hi(glm::min(x * s + t, chunkSize), h, (z + 1) * s - t);
-			if (x > 0) AddFace(mesh, lo, hi, MinusX, look.walls);
-			if (x < n) AddFace(mesh, lo, hi, PlusX, look.walls);
+			if (x > 0) AddFace(mesh, lo, hi, MinusX, (layout.mirrorX[z][x] & 1) ? Mirror : look.walls);
+			if (x < n) AddFace(mesh, lo, hi, PlusX, (layout.mirrorX[z][x] & 2) ? Mirror : look.walls);
 			AddFace(mesh, lo, hi, PlusY, look.walls);
 		}
 	}
@@ -131,8 +131,8 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 		for (int x = 0; x < n; ++x) {
 			if (!layout.wallZ[z][x]) continue;
 			glm::vec3 lo(x * s + t, 0.0f, glm::max(z * s - t, 0.0f)), hi((x + 1) * s - t, h, glm::min(z * s + t, chunkSize));
-			if (z > 0) AddFace(mesh, lo, hi, MinusZ, look.walls);
-			if (z < n) AddFace(mesh, lo, hi, PlusZ, look.walls);
+			if (z > 0) AddFace(mesh, lo, hi, MinusZ, (layout.mirrorZ[z][x] & 1) ? Mirror : look.walls);
+			if (z < n) AddFace(mesh, lo, hi, PlusZ, (layout.mirrorZ[z][x] & 2) ? Mirror : look.walls);
 			AddFace(mesh, lo, hi, PlusY, look.walls);
 		}
 	}

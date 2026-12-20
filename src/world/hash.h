@@ -25,6 +25,7 @@ enum class Purpose : uint64_t {
 	BorderX, BorderZ,
 	Rooms, Loops, Lights, Pillars,
 	Pattern,    // the patterns of images made in code
+	Mirrors,
 };
 
 // One 64-bit hash of a seed, two coordinates and a purpose.

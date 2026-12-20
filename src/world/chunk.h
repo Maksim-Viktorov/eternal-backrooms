@@ -57,6 +57,12 @@ struct ChunkLayout {
 	// Square pillars, at cell corners: (x, z) counted in cells
 	std::vector<glm::ivec2> pillars;
 
+	// Mirrors on wall faces, for the edges of wallX and wallZ: bit 0 if the face towards -x (or -z) is a mirror,
+	// bit 1 if the face towards +x (or +z) is. Only faces that look into the chunk's own cells are ever mirrors,
+	// as each chunk builds only those faces of the walls on its borders.
+	uint8_t mirrorX[chunkCells][chunkCells + 1] = {};
+	uint8_t mirrorZ[chunkCells + 1][chunkCells] = {};
+
 	// Each cell's ceiling panel, and the pattern a flickering one follows
 	Light light[chunkCells][chunkCells] = {};
 	uint8_t flicker[chunkCells][chunkCells] = {};
