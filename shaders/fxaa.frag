@@ -5,16 +5,26 @@
 // pixel is then blurred along the edge, with two or four bilinear taps; if the four-tap blur strays outside the
 // brightness range of the neighbourhood it crossed another edge, and the two-tap one is used instead.
 // It works on the tone-mapped picture, with gamma, where brightness steps look as large as they are.
+// Then a little film grain is added, a new pattern every frame: after FXAA, so that it is not smoothed away.
 
 in vec2 screenUV;
 out vec3 finalColour;
 
 uniform sampler2D picture;    // tone mapped, read with linear filtering
 uniform vec2 pixel;           // the size of one pixel, in UV
+uniform uint frame;           // counts the frames drawn, for the grain
 
 const float reduceMin = 1.0 / 128.0;    // keeps the step along the edge finite where the neighbours are dark
 const float reduceMul = 1.0 / 8.0;
 const float spanMax = 8.0;              // the farthest the blur reaches along an edge, in pixels
+const float grainStrength = 0.03;       // the grain moves each pixel by up to 1.5% of full brightness
+
+// The PCG hash: of the GPU hashes compared by Jarzynski and Olano (2020), the best for its cost
+uint Pcg(uint v) {
+	uint state = v * 747796405u + 2891336453u;
+	uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+	return (word >> 22u) ^ word;
+}
 
 float Luma(vec3 c) {
 	return dot(c, vec3(0.299, 0.587, 0.114));
@@ -42,4 +52,9 @@ void main() {
 	vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(picture, screenUV - dir * 0.5).rgb + texture(picture, screenUV + dir * 0.5).rgb);
 	float lumaB = Luma(rgbB);
 	finalColour = (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
+
+	// Grain: random, from the pixel and the frame, the same in all three channels, like the grain of black-and-white film
+	uvec2 p = uvec2(gl_FragCoord.xy);
+	float noise = float(Pcg(p.x + Pcg(p.y + Pcg(frame)))) / 4294967296.0;    // 0..1
+	finalColour += (noise - 0.5) * grainStrength;
 }

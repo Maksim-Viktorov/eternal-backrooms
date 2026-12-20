@@ -35,7 +35,7 @@ struct RenderSettings {
 //   4. bloom: the glow around bright lights, from the lit picture
 //   5. tone mapping: from HDR to the screen's 0..1, with the glow mixed in, at an exposure that adapts to the picture,
 //      and gamma
-//   6. FXAA: jagged edges smoothed, into the target
+//   6. FXAA: jagged edges smoothed, and a little film grain, into the target
 //   7. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
 // The map view is drawn in a single pass instead, straight into the target.
 class Renderer {
@@ -96,8 +96,9 @@ private:
 	} toneMapProgram_;
 	struct {
 		GLuint id = 0;
-		GLint pixel;
+		GLint pixel, frame;
 	} fxaaProgram_;
+	GLuint frame_ = 0;    // counts the frames drawn, for the grain
 	struct {
 		GLuint id = 0;
 		GLint viewProjection, chunkOffset, zoneTint, chunkShade, playerPosition;

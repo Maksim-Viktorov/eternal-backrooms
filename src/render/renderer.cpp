@@ -74,6 +74,7 @@ Renderer::Renderer() {
 
 	fxaaProgram_.id = LoadProgram("fullscreen.vert", "fxaa.frag");
 	fxaaProgram_.pixel = glGetUniformLocation(fxaaProgram_.id, "pixel");
+	fxaaProgram_.frame = glGetUniformLocation(fxaaProgram_.id, "frame");
 	SetSamplers(fxaaProgram_.id, { "picture" });
 
 	mapProgram_.id = LoadProgram("map.vert", "map.frag");
@@ -266,11 +267,12 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 
-	// 6. FXAA, into the target
+	// 6. FXAA and grain, into the target
 	timers_.begin(GpuTimers::Fxaa);
 	glBindFramebuffer(GL_FRAMEBUFFER, target);
 	glUseProgram(fxaaProgram_.id);
 	glUniform2f(fxaaProgram_.pixel, 1.0f / width, 1.0f / height);
+	glUniform1ui(fxaaProgram_.frame, frame_++);
 	BindTexture(0, GL_TEXTURE_2D, ldrColour_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
