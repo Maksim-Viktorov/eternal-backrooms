@@ -11,7 +11,7 @@
 #include <vector>
 
 // How bright the picture is made before tone mapping
-static const float exposure = 1.8f;
+static const float exposure = 1.2f;
 
 // The light a ceiling panel gives off at full brightness: a warm white fluorescent tube, as radiance.
 // A panel of 0.78 square metres then lights the floor 2.7 m below it with an irradiance of 1.
