@@ -1,0 +1,121 @@
+#include <rt/scene.h>
+
+#include <world/chunk_mesh.h>
+#include <world/hash.h>
+
+#include <algorithm>
+
+TracedMesh::TracedMesh(const PropMesh &prop) {
+	for (const WorldVertex &v : prop.mesh.vertices) {
+		positions.push_back(v.position);
+		normals.push_back(v.normal);
+	}
+	indices = prop.mesh.indices;
+	for (size_t k = 0; k < indices.size(); k += 3) materials.push_back((uint8_t)(prop.mesh.vertices[indices[k]].material + 0.5f));
+	bvh.build(positions, indices);
+}
+
+void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm::ivec2 chunk)> &layoutAt,
+	const glm::vec4 *lightTexels) {
+	using namespace CellBits;
+	const int n = chunkCells;
+	this->corner = corner;
+	cells.assign(size * size, Cell());
+	puddles.clear();
+	props.clear();
+	struct Found {
+		int cell;
+		SceneProp prop;
+	};
+	std::vector<Found> found;
+
+	// Every chunk that has cells in the grid, counted from the origin chunk
+	const int firstX = (int)FloorDiv(corner.x, n), lastX = (int)FloorDiv(corner.x + size - 1, n);
+	const int firstZ = (int)FloorDiv(corner.y, n), lastZ = (int)FloorDiv(corner.y + size - 1, n);
+	for (int cz = firstZ; cz <= lastZ; ++cz) {
+		for (int cx = firstX; cx <= lastX; ++cx) {
+			const ChunkLayout *layout = layoutAt(glm::ivec2(cx, cz));
+			if (layout == NULL) continue;
+			const ChunkLayout &l = *layout;
+			const ZoneLook look = LookOf(l.zone);
+			const glm::ivec2 chunkCell(cx * n, cz * n);
+			const glm::vec2 offset = glm::vec2(chunkCell) * cellSize;
+			auto index = [&](int x, int z) {    // where cell (x, z) of the chunk is in the grid, or -1
+				glm::ivec2 g = chunkCell + glm::ivec2(x, z) - corner;
+				return (g.x < 0 || g.y < 0 || g.x >= size || g.y >= size) ? -1 : g.y * size + g.x;
+			};
+
+			for (int z = 0; z < n; ++z) {
+				for (int x = 0; x < n; ++x) {
+					int i = index(x, z);
+					if (i < 0) continue;
+					Cell &c = cells[i];
+					uint32_t f = 0;
+					if (l.wallX[z][x]) f |= wallWest;
+					if (l.wallX[z][x + 1]) f |= wallEast;
+					if (l.wallZ[z][x]) f |= wallNorth;
+					if (l.wallZ[z + 1][x]) f |= wallSouth;
+					// The faces that look into this cell: of the edge on its low side, the one towards +x (or +z)
+					if (l.mirrorX[z][x] & 2) f |= mirrorWest;
+					if (l.mirrorX[z][x + 1] & 1) f |= mirrorEast;
+					if (l.mirrorZ[z][x] & 2) f |= mirrorNorth;
+					if (l.mirrorZ[z + 1][x] & 1) f |= mirrorSouth;
+					if (PostAt(l, x, z)) f |= postNorthWest;
+					if (PostAt(l, x + 1, z)) f |= postNorthEast;
+					if (PostAt(l, x, z + 1)) f |= postSouthWest;
+					if (PostAt(l, x + 1, z + 1)) f |= postSouthEast;
+					if (l.light[z][x] != Light::None) f |= panel;
+					if (PoolAt(l, x, z)) {
+						// A pool never touches its chunk's border, so its neighbours are in the same chunk
+						f |= pool;
+						if (!PoolAt(l, x - 1, z)) f |= poolWest;
+						if (!PoolAt(l, x + 1, z)) f |= poolEast;
+						if (!PoolAt(l, x, z - 1)) f |= poolNorth;
+						if (!PoolAt(l, x, z + 1)) f |= poolSouth;
+					}
+					if (lightTexels != NULL) {
+						const glm::vec4 &texel = lightTexels[i];
+						c.brightness = texel.r;
+						if (texel.g > 0.5f) f |= shadowMap;
+						c.bounce = texel.a;
+					} else {
+						c.brightness = PanelBrightness(l.light[z][x], l.flicker[z][x], 0.0f);
+					}
+					c.flags = f;
+					c.floorMaterial = (uint8_t)look.floor;
+					c.wallMaterial = (uint8_t)look.walls;
+				}
+			}
+
+			// A pillar stands at a cell corner, never on a border, so all four cells round it are in this chunk
+			for (const glm::ivec2 &p : l.pillars) {
+				int i;
+				if ((i = index(p.x - 1, p.y - 1)) >= 0) cells[i].flags |= pillarSouthEast;
+				if ((i = index(p.x, p.y - 1)) >= 0) cells[i].flags |= pillarSouthWest;
+				if ((i = index(p.x - 1, p.y)) >= 0) cells[i].flags |= pillarNorthEast;
+				if ((i = index(p.x, p.y)) >= 0) cells[i].flags |= pillarNorthWest;
+			}
+			for (const Puddle &p : l.puddles) {
+				int i = index(p.cell.x, p.cell.y);
+				if (i < 0) continue;
+				cells[i].puddle = (int16_t)puddles.size();
+				Puddle moved = p;
+				moved.centre += offset;
+				puddles.push_back(moved);
+			}
+			for (const Prop &p : l.props) {
+				glm::ivec2 cell = glm::ivec2(glm::floor(p.position / cellSize));
+				int i = index(cell.x, cell.y);
+				if (i >= 0) found.push_back(Found{ i, SceneProp{ p.kind, glm::vec3(p.position.x + offset.x, 0.0f, p.position.y + offset.y) } });
+			}
+		}
+	}
+
+	std::stable_sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.cell < b.cell; });
+	for (const Found &f : found) {
+		Cell &c = cells[f.cell];
+		if (c.propCount == 0) c.firstProp = (uint16_t)props.size();
+		++c.propCount;
+		props.push_back(f.prop);
+	}
+}

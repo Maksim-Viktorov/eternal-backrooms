@@ -1,8 +1,7 @@
 #include <world/chunk_mesh.h>
 
-// How many metres one repeat of each material's texture covers on walls, floors and ceilings.
-// Each one divides 40 m, or is a whole number of 0.625 m ceiling tiles, so textures carry on across chunk borders.
-static const float materialRepeat[materialCount] = {
+// Each one divides 40 m, or is a whole number of 0.625 m ceiling tiles, so textures carry on across chunk borders
+const float materialRepeat[materialCount] = {
 	1.25f,    // Wallpaper: 8 columns of pattern
 	2.5f,     // Carpet
 	3.75f,    // CeilingTiles: 6 x 6 tiles of 0.625 m, lined up with the cells and the panels
@@ -16,12 +15,7 @@ static const float materialRepeat[materialCount] = {
 	2.5f,
 };
 
-// What each zone's walls and floors are made of
-struct ZoneLook {
-	Material walls, floor;
-};
-
-static ZoneLook LookOf(Zone zone) {
+ZoneLook LookOf(Zone zone) {
 	switch (zone) {
 	case Zone::DarkSector: return { Concrete, Concrete };
 	case Zone::FloodedTiles: return { PoolTiles, PoolTiles };

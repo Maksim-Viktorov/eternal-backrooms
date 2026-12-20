@@ -110,6 +110,12 @@ add_executable(rt_test
 	tests/rt_test.cpp
 	src/rt/bvh.cpp
 	src/rt/job_pool.cpp
+	src/rt/scene.cpp
+	src/rt/trace.cpp
+	src/world/chunk.cpp
+	src/world/chunk_mesh.cpp
+	src/world/collision.cpp
+	src/world/props.cpp
 )
 target_include_directories(rt_test PRIVATE src/)
 target_link_libraries(rt_test Threads::Threads)

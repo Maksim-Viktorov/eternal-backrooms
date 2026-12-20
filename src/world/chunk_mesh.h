@@ -14,6 +14,15 @@
 enum Material { Wallpaper, Carpet, CeilingTiles, PanelDiffuser, Concrete, PoolTiles, Mirror, WetCarpet, Water, Glass, Stem };
 const int materialCount = 11;
 
+// How many metres one repeat of each material's texture covers on walls, floors and ceilings
+extern const float materialRepeat[materialCount];
+
+// What each zone's walls and floors are made of
+struct ZoneLook {
+	Material walls, floor;
+};
+ZoneLook LookOf(Zone zone);
+
 struct WorldVertex {
 	glm::vec3 position;    // metres from the chunk's corner
 	glm::vec3 normal;
