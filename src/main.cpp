@@ -9,6 +9,7 @@
 #include <render/renderer.h>
 #include <app/camera.h>
 #include <app/player.h>
+#include <world/hash.h>
 #include <world/world.h>
 
 #include <cmath>
@@ -122,11 +123,17 @@ static const Pose *FindPose(const std::string &name) {
 	return NULL;
 }
 
-// Put the player in the middle of the cell they are in. Walls stand only on cell edges and pillars only at cell
-// corners, so the middle of a cell is always free: after a teleport, or in a new maze, the player is never in a wall.
-static void MoveToCellMiddle(Player &p) {
-	p.position.x = (std::floor(p.position.x / cellSize) + 0.5f) * cellSize;
-	p.position.z = (std::floor(p.position.z / cellSize) + 0.5f) * cellSize;
+// Put the player in the middle of the cell they are in, or of the nearest cell beside a pool if they are over one.
+// Walls stand only on cell edges and pillars only at cell corners, so the middle of a cell is always free:
+// after a teleport, or in a new maze, the player is never in a wall. `origin` is the chunk that positions are
+// measured from; its layout is built here, as it may not be loaded yet.
+static void MoveToCellMiddle(Player &p, uint64_t seed, ChunkCoord origin) {
+	glm::ivec2 cell((int)std::floor(p.position.x / cellSize), (int)std::floor(p.position.z / cellSize));
+	glm::ivec2 chunk((int)FloorDiv(cell.x, chunkCells), (int)FloorDiv(cell.y, chunkCells));
+	ChunkLayout layout = GenerateChunk(seed, ChunkCoord{ origin.x + chunk.x, origin.z + chunk.y });
+	cell = chunk * chunkCells + NearestDryCell(layout, cell - chunk * chunkCells);
+	p.position.x = (cell.x + 0.5f) * cellSize;
+	p.position.z = (cell.y + 0.5f) * cellSize;
 	p.velocity = glm::vec3(0.0f);
 }
 
@@ -340,7 +347,7 @@ int main(int argc, char **argv)
 			to.x += teleportChunks;
 			world->setOrigin(to);
 			glm::vec3 before = player.position;
-			MoveToCellMiddle(player);
+			MoveToCellMiddle(player, world->seed(), to);
 			std::cout << "Teleported 1,000,000 m east, to chunk (" << to.x << ", " << to.z << "). In its chunk, the player moved from ("
 			          << before.x << ", " << before.z << ") m to the middle of the cell, (" << player.position.x << ", " << player.position.z << ") m" << std::endl;
 		}
@@ -350,7 +357,7 @@ int main(int argc, char **argv)
 			std::random_device random;
 			uint64_t newSeed = ((uint64_t)random() << 32) | random();
 			world->setSeed(newSeed);
-			MoveToCellMiddle(player);
+			MoveToCellMiddle(player, newSeed, world->origin());
 			std::cout << "A new maze, from seed " << newSeed << std::endl;
 		}
 

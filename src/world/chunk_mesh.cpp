@@ -92,16 +92,24 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 	const float s = cellSize, t = wallThickness / 2.0f, h = ceilingHeight;
 	ZoneLook look = LookOf(layout.zone);
 
-	// Floor: one quad for each run of plain floor along a row of cells; the walls stand on it.
+	// Floor: one quad for each run of plain floor along a row of cells; the walls stand on it. There is none over a pool.
 	// A cell with a puddle has a quad of its own, whose texture coordinates are the puddle's own coordinates,
 	// from which shaders/gbuffer.frag works out how wet each point is (the carpet's coordinates come from the position).
 	int puddleAt[chunkCells][chunkCells];
+	bool pool[chunkCells][chunkCells];
 	for (int z = 0; z < n; ++z) {
-		for (int x = 0; x < n; ++x) puddleAt[z][x] = -1;
+		for (int x = 0; x < n; ++x) {
+			puddleAt[z][x] = -1;
+			pool[z][x] = PoolAt(layout, x, z);
+		}
 	}
 	for (size_t i = 0; i < layout.puddles.size(); ++i) puddleAt[layout.puddles[i].cell.y][layout.puddles[i].cell.x] = (int)i;
 	for (int z = 0; z < n; ++z) {
 		for (int x = 0; x < n;) {
+			if (pool[z][x]) {
+				++x;
+				continue;
+			}
 			if (puddleAt[z][x] >= 0) {
 				const Puddle &puddle = layout.puddles[puddleAt[z][x]];
 				uint32_t first = (uint32_t)mesh.vertices.size();
@@ -114,10 +122,21 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 				continue;
 			}
 			int end = x;
-			while (end < n && puddleAt[z][end] < 0) ++end;
+			while (end < n && puddleAt[z][end] < 0 && !pool[z][end]) ++end;
 			AddFace(mesh, glm::vec3(x * s, 0.0f, z * s), glm::vec3(end * s, 0.0f, (z + 1) * s), PlusY, look.floor);
 			x = end;
 		}
+	}
+
+	// Pools: a floor of tiles poolDepth down, and four sides of tiles facing in. The water is not part of the mesh:
+	// it is see-through, so the renderer draws it after the lighting.
+	for (const glm::ivec4 &p : layout.pools) {
+		const float x0 = p.x * s, z0 = p.y * s, x1 = p.z * s, z1 = p.w * s, d = -poolDepth;
+		AddFace(mesh, glm::vec3(x0, d, z0), glm::vec3(x1, d, z1), PlusY, PoolTiles);
+		AddFace(mesh, glm::vec3(x0, d, z0), glm::vec3(x0, 0.0f, z1), PlusX, PoolTiles);
+		AddFace(mesh, glm::vec3(x1, d, z0), glm::vec3(x1, 0.0f, z1), MinusX, PoolTiles);
+		AddFace(mesh, glm::vec3(x0, d, z0), glm::vec3(x1, 0.0f, z0), PlusZ, PoolTiles);
+		AddFace(mesh, glm::vec3(x0, d, z1), glm::vec3(x1, 0.0f, z1), MinusZ, PoolTiles);
 	}
 
 	// Ceiling: every cell is cut into the same 3 x 3 pieces, the middle one being the panel's place.

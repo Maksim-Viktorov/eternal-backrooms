@@ -19,6 +19,8 @@ const float chunkSize = chunkCells * cellSize;     // 40 m
 const float wallThickness = 0.12f;
 const float ceilingHeight = 2.7f;
 const float pillarSize = 0.6f;
+const float poolDepth = 0.45f;      // a pool's floor is this far below the floor around it
+const float waterLevel = -0.06f;    // and its water's surface is this high (just below the rim)
 
 // A chunk's place in the grid. The coordinates are 64-bit, so the maze reaches 3.7 x 10^20 m in every direction.
 struct ChunkCoord {
@@ -85,6 +87,10 @@ struct ChunkLayout {
 	// Wet patches on the carpet, at most one in a cell
 	std::vector<Puddle> puddles;
 
+	// Pools in the Flooded Tiles: rectangles of cells, (x0, z0) to (x1, z1), the second corner left out. Each fills
+	// the inside of a room and leaves a ring of floor round it, so the room's doorways stay connected.
+	std::vector<glm::ivec4> pools;
+
 	// Each cell's ceiling panel, and the pattern a flickering one follows
 	Light light[chunkCells][chunkCells] = {};
 	uint8_t flicker[chunkCells][chunkCells] = {};
@@ -92,6 +98,13 @@ struct ChunkLayout {
 
 // Build a chunk from the seed and its coordinates
 ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord);
+
+// Whether the cell (x, z) of a chunk is part of a pool
+bool PoolAt(const ChunkLayout &layout, int x, int z);
+
+// The nearest cell to (x, z) that is not in a pool, for landing after a teleport (pools are never more than a few cells
+// across, and always inside a room, so there is one nearby in the same chunk)
+glm::ivec2 NearestDryCell(const ChunkLayout &layout, glm::ivec2 cell);
 
 // How brightly a ceiling panel shines at a moment, in seconds of game time: 1 when on, 0 when off or absent.
 // A flickering one has two-second spells in which it stutters, blinking on and off 14 times a second;
@@ -105,6 +118,6 @@ const int showcaseCells = 4;
 // A post is the short square column that closes a wall's end, or fills the corner where walls meet.
 bool PostAt(const ChunkLayout &layout, int x, int z);
 
-// The chunk's walls, posts and pillars as rectangles for collision, in metres from the chunk's corner.
-// They cover exactly what the chunk's mesh draws, and nothing outside the chunk.
+// The chunk's walls, posts, pillars and pools as rectangles for collision, in metres from the chunk's corner.
+// They cover exactly the walls, posts and pillars that the chunk's mesh draws, and the pools, and nothing outside the chunk.
 std::vector<Rect> ChunkWalls(const ChunkLayout &layout);

@@ -248,6 +248,16 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
+	// Pools: most rooms of the Flooded Tiles that are at least 3 x 3 cells have one, filling all but their outer ring
+	if (layout.zone == Zone::FloodedTiles) {
+		Rng pools(Hash(seed, coord.x, coord.z, Purpose::Pools));
+		for (const CellRect &r : rooms) {
+			if (r.x1 - r.x0 >= 3 && r.z1 - r.z0 >= 3 && pools.chance(0.75f)) {
+				layout.pools.push_back(glm::ivec4(r.x0 + 1, r.z0 + 1, r.x1 - 1, r.z1 - 1));
+			}
+		}
+	}
+
 	// 4. Ceiling panels: one in every cell, or in every second cell of a large room
 	Rng lights(Hash(seed, coord.x, coord.z, Purpose::Lights));
 	for (const CellRect &r : rooms) {
@@ -286,6 +296,27 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 	layout.cornerPost[1][1] = layout.wallX[n - 1][n] || layout.wallZ[n][n - 1] || !a[0] || !b[0];
 
 	return layout;
+}
+
+bool PoolAt(const ChunkLayout &layout, int x, int z) {
+	for (const glm::ivec4 &p : layout.pools) {
+		if (x >= p.x && z >= p.y && x < p.z && z < p.w) return true;
+	}
+	return false;
+}
+
+glm::ivec2 NearestDryCell(const ChunkLayout &layout, glm::ivec2 cell) {
+	// Look in squares of growing size around the cell
+	for (int reach = 0; reach < chunkCells; ++reach) {
+		for (int dz = -reach; dz <= reach; ++dz) {
+			for (int dx = -reach; dx <= reach; ++dx) {
+				glm::ivec2 c = cell + glm::ivec2(dx, dz);
+				if (std::max(std::abs(dx), std::abs(dz)) != reach || c.x < 0 || c.y < 0 || c.x >= chunkCells || c.y >= chunkCells) continue;
+				if (!PoolAt(layout, c.x, c.y)) return c;
+			}
+		}
+	}
+	return cell;
 }
 
 bool PostAt(const ChunkLayout &layout, int x, int z) {
@@ -348,6 +379,11 @@ std::vector<Rect> ChunkWalls(const ChunkLayout &layout) {
 	for (const glm::ivec2 &p : layout.pillars) {
 		glm::vec2 centre = glm::vec2(p) * cellSize;
 		rects.push_back({ centre - glm::vec2(pillarSize / 2.0f), centre + glm::vec2(pillarSize / 2.0f) });
+	}
+
+	// Nobody walks into a pool
+	for (const glm::ivec4 &p : layout.pools) {
+		rects.push_back({ glm::vec2(p.x, p.y) * cellSize, glm::vec2(p.z, p.w) * cellSize });
 	}
 	return rects;
 }

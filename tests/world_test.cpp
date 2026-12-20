@@ -38,7 +38,8 @@ static bool SameLayout(const ChunkLayout &a, const ChunkLayout &b) {
 		&& a.pillars == b.pillars
 		&& std::memcmp(a.mirrorX, b.mirrorX, sizeof a.mirrorX) == 0
 		&& std::memcmp(a.mirrorZ, b.mirrorZ, sizeof a.mirrorZ) == 0
-		&& a.puddles == b.puddles;
+		&& a.puddles == b.puddles
+		&& a.pools == b.pools;
 }
 
 // Rounding down also for negative numbers, and value noise that stays in [0, 1) and changes gradually
@@ -122,8 +123,9 @@ static void TestBorderRules() {
 	CHECK(openBorders > 0);    // the test did see some open borders
 }
 
-// Every cell of a 7 x 7 block of chunks can be reached from every other, for 1,000 seeds.
-// (The maze is connected everywhere: each chunk is connected inside, and every border has a doorway.)
+// Every cell of a 7 x 7 block of chunks that is not in a pool can be reached from every other, for 1,000 seeds.
+// (The maze is connected everywhere: each chunk is connected inside, every border has a doorway, and a pool leaves
+// a ring of floor round it.)
 static void TestReachability() {
 	const int n = chunkCells, blocks = 7, size = blocks * n;
 	int unreachableSeeds = 0;
@@ -134,9 +136,17 @@ static void TestReachability() {
 		for (int bz = 0; bz < blocks; ++bz) {
 			for (int bx = 0; bx < blocks; ++bx) chunks[bz * blocks + bx] = GenerateChunk(seed, { bx - 3, bz - 3 });
 		}
-		// Flood fill over cells, from the first cell. A step to the next cell needs the edge between them to be open.
+		// Flood fill over cells, from the first cell. A step to the next cell needs the edge between them to be open,
+		// and the next cell not to be in a pool. Pool cells are marked as seen from the start, so they are never entered.
 		std::fill(seen.begin(), seen.end(), 0);
+		int dry = 0;
+		for (int cell = 0; cell < size * size; ++cell) {
+			int gx = cell % size, gz = cell / size;
+			if (PoolAt(chunks[(gz / n) * blocks + gx / n], gx % n, gz % n)) seen[cell] = 2;
+			else ++dry;
+		}
 		stack.assign(1, 0);
+		if (seen[0] != 0) continue;    // the first cell is never in a pool, as pools stay off the borders
 		seen[0] = 1;
 		int reached = 1;
 		while (!stack.empty()) {
@@ -158,7 +168,7 @@ static void TestReachability() {
 				}
 			}
 		}
-		if (reached != size * size) ++unreachableSeeds;
+		if (reached != dry) ++unreachableSeeds;
 	}
 	CHECK(unreachableSeeds == 0);
 }
@@ -176,12 +186,13 @@ static std::vector<Rect> BlockWalls(const ChunkLayout chunks[2][2]) {
 }
 
 // The collision rectangles match the layout: a player walking straight from the middle of a cell to the middle
-// of the next one gets there exactly when the edge between them is open, also across chunk borders and between pillars.
-// And the middle of every cell is free, so a teleport can always land there.
+// of the next one gets there exactly when the edge between them is open and neither cell is in a pool, also across
+// chunk borders and between pillars. And the middle of every cell outside the pools is free, so a teleport can always
+// land there.
 static void TestWalkingMatchesLayout() {
 	const int n = chunkCells, size = 2 * n;
 	int walks = 0, wrongOpen = 0, wrongClosed = 0, blockedCentres = 0;
-	bool sawPillars = false;
+	bool sawPillars = false, sawPools = false;
 	for (uint64_t seed = 1; seed <= 12; ++seed) {
 		for (ChunkCoord origin : { ChunkCoord{ -1, -1 }, ChunkCoord{ 4, 9 }, ChunkCoord{ 25000, 0 } }) {
 			ChunkLayout chunks[2][2];
@@ -189,6 +200,7 @@ static void TestWalkingMatchesLayout() {
 				for (int bx = 0; bx < 2; ++bx) {
 					chunks[bz][bx] = GenerateChunk(seed, { origin.x + bx, origin.z + bz });
 					if (!chunks[bz][bx].pillars.empty()) sawPillars = true;
+					if (!chunks[bz][bx].pools.empty()) sawPools = true;
 				}
 			}
 			std::vector<Rect> walls = BlockWalls(chunks);
@@ -197,13 +209,17 @@ static void TestWalkingMatchesLayout() {
 					const ChunkLayout &c = chunks[gz / n][gx / n];
 					int x = gx % n, z = gz % n;
 					glm::vec2 centre((gx + 0.5f) * cellSize, (gz + 0.5f) * cellSize);
+					bool inPool = PoolAt(c, x, z);
 					for (const Rect &r : walls) {
-						if (glm::length(centre - glm::clamp(centre, r.min, r.max)) < playerRadius) ++blockedCentres;
+						if (!inPool && glm::length(centre - glm::clamp(centre, r.min, r.max)) < playerRadius) ++blockedCentres;
 					}
+					if (inPool) continue;    // nobody walks from a pool
 					// Walk to the next cell in +x and in +z
 					for (int dir = 0; dir < 2; ++dir) {
 						if ((dir == 0 && gx + 1 >= size) || (dir == 1 && gz + 1 >= size)) continue;
 						bool open = dir == 0 ? !c.wallX[z][x + 1] : !c.wallZ[z + 1][x];
+						int nx = gx + 1 - dir, nz = gz + dir;    // the next cell, which must not be in a pool either
+						if (PoolAt(chunks[nz / n][nx / n], nx % n, nz % n)) open = false;
 						glm::vec2 step = dir == 0 ? glm::vec2(cellSize, 0.0f) : glm::vec2(0.0f, cellSize);
 						// Only the walls near the path, so the test runs quickly
 						std::vector<Rect> near;
@@ -223,6 +239,7 @@ static void TestWalkingMatchesLayout() {
 		}
 	}
 	CHECK(sawPillars);
+	CHECK(sawPools);
 	CHECK(walks > 10000);
 	CHECK(wrongOpen == 0);
 	CHECK(wrongClosed == 0);
@@ -348,8 +365,40 @@ static void TestPuddles() {
 	CHECK(wetMiddle);
 }
 
+// Pools are only in the Flooded Tiles, inside a room: no wall on any edge of a pool's cells, and none on the chunk's
+// border, so the ring of floor round each pool is whole. From every pool cell there is a dry cell nearby to land on.
+static void TestPools() {
+	const int n = chunkCells;
+	bool flooded = true, noWalls = true, offBorder = true, landing = true;
+	int pools = 0;
+	for (uint64_t seed = 1; seed <= 20; ++seed) {
+		for (int64_t z = -6; z <= 6; ++z) {
+			for (int64_t x = -6; x <= 6; ++x) {
+				ChunkLayout c = GenerateChunk(seed, { x, z });
+				for (const glm::ivec4 &p : c.pools) {
+					++pools;
+					if (c.zone != Zone::FloodedTiles) flooded = false;
+					if (p.x < 1 || p.y < 1 || p.z > n - 1 || p.w > n - 1) offBorder = false;
+					for (int cz = p.y; cz < p.w; ++cz) {
+						for (int cx = p.x; cx < p.z; ++cx) {
+							if (c.wallX[cz][cx] || c.wallX[cz][cx + 1] || c.wallZ[cz][cx] || c.wallZ[cz + 1][cx]) noWalls = false;
+							glm::ivec2 dry = NearestDryCell(c, glm::ivec2(cx, cz));
+							if (PoolAt(c, dry.x, dry.y) || glm::length(glm::vec2(dry - glm::ivec2(cx, cz))) > 4.5f) landing = false;
+						}
+					}
+				}
+			}
+		}
+	}
+	CHECK(pools > 0);
+	CHECK(flooded);
+	CHECK(noWalls);
+	CHECK(offBorder);
+	CHECK(landing);
+}
+
 // The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front),
-// none is degenerate, and nothing lies outside the chunk or above the ceiling
+// none is degenerate, and nothing lies outside the chunk, above the ceiling or below the pools' floors
 static void TestMesh() {
 	bool facing = true, inside = true;
 	size_t most = 0;
@@ -363,7 +412,7 @@ static void TestMesh() {
 			}
 			for (const WorldVertex &v : mesh.vertices) {
 				glm::vec3 p = v.position;
-				if (p.x < 0.0f || p.x > chunkSize || p.z < 0.0f || p.z > chunkSize || p.y < 0.0f || p.y > ceilingHeight) inside = false;
+				if (p.x < 0.0f || p.x > chunkSize || p.z < 0.0f || p.z > chunkSize || p.y < -poolDepth || p.y > ceilingHeight) inside = false;
 			}
 			most = std::max(most, mesh.vertices.size());
 		}
@@ -428,6 +477,7 @@ int main() {
 	TestPillarsInside();
 	TestMirrors();
 	TestPuddles();
+	TestPools();
 	TestMesh();
 	TestPanelBrightness();
 	TestZoneShares();
