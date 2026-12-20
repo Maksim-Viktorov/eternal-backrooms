@@ -13,12 +13,14 @@ uniform sampler2D gEmission;
 uniform sampler2D gDepth;
 uniform sampler2D flashlightDepth;     // the shadow maps, read without comparison
 uniform sampler2DArray panelDepths;
+uniform sampler2D occlusion;           // ambient occlusion, at half resolution
+uniform bool occlusionOn;
 uniform mat4 inverseViewProjection;
 uniform vec3 cameraPosition;
 uniform bool flashlightDrawn;          // whether the flashlight's map was drawn this frame
 uniform int panelSlotsDrawn;           // bit s is set if slot s of the panels' maps holds a drawn map
 
-const int Albedo = 1, Normals = 2, Roughness = 3, Emission = 4, Depth = 5, ShadowMaps = 6;
+const int Albedo = 1, Normals = 2, Roughness = 3, Emission = 4, Depth = 5, AmbientOcclusion = 6, ShadowMaps = 7;
 
 // The near and far planes of the shadow maps, as in render/renderer.cpp and render/shadows.cpp, in metres
 const float flashlightNear = 0.1, flashlightFar = 30.0;
@@ -96,6 +98,8 @@ void main() {
 		finalColour = OctahedralDecode(normalRoughness.xy) * 0.5 + 0.5;       // x is red, y green, z blue
 	} else if (view == Roughness) {
 		finalColour = vec3(normalRoughness.z);                               // smooth is black, rough is white
+	} else if (view == AmbientOcclusion) {
+		finalColour = vec3(occlusionOn ? texture(occlusion, screenUV).r : 1.0);    // open is white, hidden is black
 	} else if (view == Emission) {
 		vec3 e = texture(gEmission, screenUV).rgb;
 		finalColour = pow(e / (1.0 + e), vec3(1.0 / 2.2));                   // tone mapped, as the panels are HDR

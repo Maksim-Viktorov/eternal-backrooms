@@ -29,7 +29,7 @@ static const float flashlightNear = 0.1f, flashlightFar = 30.0f;    // metres: w
 static const glm::vec3 bounceLight = glm::vec3(0.8f, 0.75f, 0.6f);
 
 const char *ViewName(View view) {
-	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "shadows", "map" };
+	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "shadows", "map" };
 	return names[(int)view];
 }
 
@@ -83,7 +83,8 @@ Renderer::Renderer() {
 	debugProgram_.cameraPosition = glGetUniformLocation(debugProgram_.id, "cameraPosition");
 	debugProgram_.flashlightDrawn = glGetUniformLocation(debugProgram_.id, "flashlightDrawn");
 	debugProgram_.panelSlotsDrawn = glGetUniformLocation(debugProgram_.id, "panelSlotsDrawn");
-	SetSamplers(debugProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "flashlightDepth", "panelDepths" });
+	debugProgram_.occlusionOn = glGetUniformLocation(debugProgram_.id, "occlusionOn");
+	SetSamplers(debugProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "flashlightDepth", "panelDepths", "occlusion" });
 
 	// A sampler object's settings replace those of the texture bound to the same unit, while it is bound there
 	glGenSamplers(1, &rawDepthSampler_);
@@ -240,12 +241,14 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glUniform3fv(debugProgram_.cameraPosition, 1, &camera.position[0]);
 		glUniform1i(debugProgram_.flashlightDrawn, settings.flashlight ? 1 : 0);
 		glUniform1i(debugProgram_.panelSlotsDrawn, (GLint)shadows_.drawnSlots());
+		glUniform1i(debugProgram_.occlusionOn, settings.occlusion != Occlusion::Off ? 1 : 0);
 		BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
 		BindTexture(1, GL_TEXTURE_2D, gNormal_);
 		BindTexture(2, GL_TEXTURE_2D, gEmission_);
 		BindTexture(3, GL_TEXTURE_2D, gDepth_);
 		BindTexture(4, GL_TEXTURE_2D, shadows_.flashlightMap());
 		BindTexture(5, GL_TEXTURE_2D_ARRAY, shadows_.panelMaps());
+		BindTexture(6, GL_TEXTURE_2D, ambientOcclusion_.texture());
 		glBindSampler(4, rawDepthSampler_);
 		glBindSampler(5, rawDepthSampler_);
 		glDrawArrays(GL_TRIANGLES, 0, 3);
