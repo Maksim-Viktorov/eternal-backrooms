@@ -32,6 +32,7 @@
 //   A / D               step sideways
 //   Mouse               look around (Tab releases the mouse, or captures it again)
 //   Shift               run
+//   1                   ambient occlusion: off, SSAO
 //   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
@@ -45,6 +46,8 @@
 //   --pose name                          start from a named viewpoint (see poses[] below)
 //   --view name                          start in a debug view (see ViewName in src/render/renderer.cpp)
 //   --flashlight                         start with the flashlight on
+//   --ao name                            start with this ambient occlusion (see OcclusionName in
+//                                        src/render/ambient_occlusion.cpp)
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
@@ -75,7 +78,8 @@ static bool KeyDown(int key) {
 static bool teleportPressed = false;
 static bool newSeedPressed = false;
 
-// What the renderer draws besides the maze: the flashlight (key F), and which debug view (key 6)
+// What the renderer draws besides the maze: the flashlight (key F), ambient occlusion (key 1), and which debug
+// view (key 6)
 static RenderSettings renderSettings;
 
 // One teleport goes 25,000 chunks east: 1,000,000 m
@@ -175,12 +179,26 @@ int main(int argc, char **argv)
 			renderSettings.view = (View)view;
 		}
 		else if (arg == "--flashlight") renderSettings.flashlight = true;
+		else if (arg == "--ao" && i + 1 < argc)
+		{
+			std::string name = argv[++i];
+			int occlusion = 0;
+			while (occlusion < (int)Occlusion::count && name != OcclusionName((Occlusion)occlusion)) ++occlusion;
+			if (occlusion == (int)Occlusion::count)
+			{
+				std::cerr << "Unknown ambient occlusion " << name << ". The choices are:";
+				for (int o = 0; o < (int)Occlusion::count; ++o) std::cerr << " " << OcclusionName((Occlusion)o);
+				std::cerr << std::endl;
+				return 1;
+			}
+			renderSettings.occlusion = (Occlusion)occlusion;
+		}
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--screenshot file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
@@ -224,7 +242,7 @@ int main(int argc, char **argv)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          F flashlight, N noclip, T teleport, G new maze, 6 debug view, Tab release or capture the mouse, Esc quit" << std::endl;
+		             "          1 ambient occlusion, F flashlight, N noclip, T teleport, G new maze, 6 debug view, Tab release or capture the mouse, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -467,6 +485,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	// Tab releases the mouse (to use other windows), or captures it again
 	if (key == GLFW_KEY_TAB && action == GLFW_PRESS) SetMouseCaptured(!mouseCaptured);
 
+	if (key == GLFW_KEY_1 && action == GLFW_PRESS)
+	{
+		renderSettings.occlusion = (Occlusion)(((int)renderSettings.occlusion + 1) % (int)Occlusion::count);
+		std::cout << "Ambient occlusion: " << OcclusionName(renderSettings.occlusion) << std::endl;
+	}
 	if (key == GLFW_KEY_F && action == GLFW_PRESS) renderSettings.flashlight = !renderSettings.flashlight;
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
 	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
