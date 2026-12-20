@@ -37,14 +37,14 @@ glm::vec3 OctahedralDecode(glm::vec2 point);
 // the grid need new probes.
 class ProbeField {
 public:
-	static const int size = 32;                // cells along x and along z
-	static const int levels = 2;               // probes in each cell, one above the other
-	static const int count = size * size * levels;
-	static const int interior = 6;             // directions along each side of a probe's map
-	static const int mapSize = interior + 2;   // texels along each side, with the border
-	static const int atlasWidth = size * mapSize, atlasHeight = size * levels * mapSize;
-	static const int rays = 64;                // per update of a probe
-	static const int batchSize = 256;          // probes updated together, all from one band of rows of the atlas
+	static constexpr int size = 32;                // cells along x and along z
+	static constexpr int levels = 2;               // probes in each cell, one above the other
+	static constexpr int count = size * size * levels;
+	static constexpr int interior = 6;             // directions along each side of a probe's map
+	static constexpr int mapSize = interior + 2;   // texels along each side, with the border
+	static constexpr int atlasWidth = size * mapSize, atlasHeight = size * levels * mapSize;
+	static constexpr int rays = 64;                // per update of a probe
+	static constexpr int batchSize = 256;          // probes updated together, all from one band of rows of the atlas
 
 	// How high the probes of each level float above the floor, in metres
 	static float height(int level) { return level == 0 ? 0.6f : 2.0f; }
