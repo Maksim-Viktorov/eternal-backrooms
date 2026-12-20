@@ -17,12 +17,15 @@ uniform sampler2D occlusion;           // ambient occlusion, at half resolution
 uniform bool occlusionOn;
 uniform sampler2D bloom;               // the glow, at half resolution: the sum of its six levels
 uniform bool bloomOn;
+uniform sampler2D specularLayer;       // the ray-traced specular layer, at half resolution (see rt/specular.h)
+uniform bool specularDrawn;            // whether it was traced this frame
 uniform mat4 inverseViewProjection;
 uniform vec3 cameraPosition;
 uniform bool flashlightDrawn;          // whether the flashlight's map was drawn this frame
 uniform int panelSlotsDrawn;           // bit s is set if slot s of the panels' maps holds a drawn map
 
 const int Albedo = 1, Normals = 2, Roughness = 3, Emission = 4, Depth = 5, AmbientOcclusion = 6, Bloom = 7, ShadowMaps = 8;
+const int Specular = 9;
 
 // The near and far planes of the shadow maps, as in render/renderer.cpp and render/shadows.cpp, in metres
 const float flashlightNear = 0.1, flashlightFar = 30.0;
@@ -91,6 +94,12 @@ void main() {
 	if (view == Bloom) {    // a picture of the screen, not of the G-buffer, so it covers where nothing was drawn too
 		vec3 g = bloomOn ? texture(bloom, screenUV).rgb / 6.0 : vec3(0.0);    // the mean of the six levels
 		finalColour = pow(g / (1.0 + g), vec3(1.0 / 2.2));                   // tone mapped, as the glow is HDR
+		return;
+	}
+	if (view == Specular) {    // what the ray tracer saw, tone mapped; black where it traced nothing
+		vec4 s = specularDrawn ? texelFetch(specularLayer, ivec2(gl_FragCoord.xy * 0.5), 0) : vec4(0.0);
+		vec3 c = s.a > 0.0 ? s.rgb : vec3(0.0);
+		finalColour = pow(c / (1.0 + c), vec3(1.0 / 2.2));
 		return;
 	}
 	float depth = texture(gDepth, screenUV).r;

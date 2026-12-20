@@ -76,7 +76,7 @@ public:
 
 	// The camera this frame
 	glm::vec3 cameraPosition = glm::vec3(0.0f);
-	glm::mat4 inverseViewProjection = glm::mat4(1.0f);
+	glm::mat4 viewProjection = glm::mat4(1.0f), inverseViewProjection = glm::mat4(1.0f);
 
 	// The cell at `cell` (counted from the origin chunk's corner), or NULL outside the grid
 	const Cell *cellAt(glm::ivec2 cell) const {

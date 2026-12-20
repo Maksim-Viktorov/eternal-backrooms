@@ -18,7 +18,7 @@ class World;
 
 // The debug views (key 6): the final picture, or one of the things it is made of. shaders/debug.frag numbers
 // them the same way.
-enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Map, count };
+enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Specular, Map, count };
 const char *ViewName(View view);    // as --view takes it: "final", "albedo", ...
 
 // What to draw, besides the maze itself
@@ -26,6 +26,7 @@ struct RenderSettings {
 	bool flashlight = false;
 	Occlusion occlusion = Occlusion::Gtao;
 	bool bloom = true;
+	bool rayTracing = true;    // the specular layer (rt/specular.h)
 	View view = View::Final;
 };
 
@@ -34,7 +35,8 @@ struct RenderSettings {
 //      albedo, normal, roughness, the light it gives off, and depth
 //   2. ambient occlusion, at half resolution, from the G-buffer's depth and normals
 //   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
-//      so the cost of lighting does not multiply with the number of objects drawn
+//      so the cost of lighting does not multiply with the number of objects drawn; then the specular layer,
+//      ray traced on the CPU meanwhile, is laid over the mirrors and wet floors
 //   4. bloom: the glow around bright lights, from the lit picture
 //   5. tone mapping: from HDR to the screen's 0..1, with the glow mixed in, at an exposure that adapts to the picture,
 //      and gamma
@@ -102,6 +104,10 @@ private:
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;
+		GLint inverseViewProjection, cameraPosition;
+	} specularBlendProgram_;
+	struct {
+		GLuint id = 0;
 		GLint bloomStrength;
 	} toneMapProgram_;
 	struct {
@@ -115,6 +121,6 @@ private:
 	} mapProgram_;
 	struct {
 		GLuint id = 0;
-		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn, occlusionOn, bloomOn;
+		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn, occlusionOn, bloomOn, specularDrawn;
 	} debugProgram_;
 };

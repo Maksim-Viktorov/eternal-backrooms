@@ -36,13 +36,14 @@
 //   Shift               run
 //   1                   ambient occlusion: off, SSAO, GTAO
 //   2                   bloom on / off
+//   4                   ray tracing on / off: what mirrors and wet floors show (the specular layer)
 //   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
-//                       the shadow maps, the map (the maze from above, chunks coloured by zone), and back to the
-//                       final picture
+//                       the shadow maps, the specular layer, the map (the maze from above, chunks coloured by zone),
+//                       and back to the final picture
 //   Esc                 quit
 //
 // Developer options
@@ -53,11 +54,13 @@
 //   --ao name                            start with this ambient occlusion (see OcclusionName in
 //                                        src/render/ambient_occlusion.cpp)
 //   --bloom on|off                       start with bloom on (the default) or off
+//   --rt on|off                          start with ray tracing on (the default) or off
 //   --screenshot file.png [--frames n]   draw n frames (1 if not given) in a hidden window,
 //                                        save the last one as a PNG file, and quit
-//   --rt-compare file.png [--frames n]   as --screenshot, but without ambient occlusion, which the CPU does not have;
-//                                        then trace and shade the same picture on the CPU, print how far it is from
-//                                        the lighting pass's, and save the two side by side with their difference
+//   --rt-compare file.png [--frames n]   as --screenshot, but without ambient occlusion and the specular layer,
+//                                        which the CPU's picture does not have; then trace and shade the same picture
+//                                        on the CPU, print how far it is from the lighting pass's, and save the two
+//                                        side by side with their difference
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
 //                                        fly 5 s more, in a hidden window and 1/60 s steps; print the slowest frame, quit
 
@@ -101,6 +104,8 @@ struct FlightTest {
 	bool teleported = false, newMaze = false;
 	int frames = 0, slowFrames = 0, slowestFrame = 0, bordersCrossed = 0;
 	double firstFrame = 0.0, slowest = 0.0;    // seconds
+	int tracedFrames = 0;                      // frames with a specular layer, and its time on the CPU in them
+	double tracedMs = 0.0, slowestTracedMs = 0.0, rays = 0.0;
 };
 static FlightTest flight;
 
@@ -273,6 +278,8 @@ int main(int argc, char **argv)
 		}
 		else if (arg == "--bloom" && i + 1 < argc && (std::string(argv[i + 1]) == "on" || std::string(argv[i + 1]) == "off"))
 			renderSettings.bloom = std::string(argv[++i]) == "on";
+		else if (arg == "--rt" && i + 1 < argc && (std::string(argv[i + 1]) == "on" || std::string(argv[i + 1]) == "off"))
+			renderSettings.rayTracing = std::string(argv[++i]) == "on";
 		else if (arg == "--screenshot" && i + 1 < argc) screenshotFile = argv[++i];
 		else if (arg == "--rt-compare" && i + 1 < argc)
 		{
@@ -283,12 +290,16 @@ int main(int argc, char **argv)
 		else if (arg == "--flight-test") flight.on = true;
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test]" << std::endl;
 			return 1;
 		}
 	}
 
-	if (compareWithCpu) renderSettings.occlusion = Occlusion::Off;
+	if (compareWithCpu)
+	{
+		renderSettings.occlusion = Occlusion::Off;
+		renderSettings.rayTracing = false;
+	}
 
 	// Initialise GLFW
 	if (!glfwInit())
@@ -512,6 +523,14 @@ int main(int argc, char **argv)
 					flight.slowestFrame = flight.frames;
 				}
 				if (took > 0.050) ++flight.slowFrames;
+				const Specular &rt = renderer->specular();
+				if (renderSettings.rayTracing && rt.layerMs() > 0.0f)
+				{
+					++flight.tracedFrames;
+					flight.tracedMs += rt.layerMs();
+					flight.slowestTracedMs = glm::max(flight.slowestTracedMs, (double)rt.layerMs());
+					flight.rays += (double)rt.rays();
+				}
 			}
 			if (simulatedTime >= flight.stopAt)
 			{
@@ -526,7 +545,10 @@ int main(int argc, char **argv)
 					GpuTimers::Pass p = (GpuTimers::Pass)pass;
 					std::cout << "  " << GpuTimers::Name(p) << " " << std::fixed << std::setprecision(2) << timers.averageMs(p) << " / " << timers.slowestMs(p) << " ms";
 				}
-				std::cout << std::endl;
+				std::cout << "\nRay tracing: a specular layer in " << flight.tracedFrames << " frames, on the CPU "
+				          << (flight.tracedFrames > 0 ? flight.tracedMs / flight.tracedFrames : 0.0) << " ms on average and "
+				          << flight.slowestTracedMs << " ms at most, "
+				          << (flight.tracedMs > 0.0 ? flight.rays / flight.tracedMs / 1000.0 : 0.0) << " million rays a second" << std::endl;
 				if (flight.slowFrames > 0) exitCode = 1;
 				glfwSetWindowShouldClose(window, GL_TRUE);
 			}
@@ -549,6 +571,10 @@ int main(int argc, char **argv)
 			for (int pass = 0; pass < GpuTimers::passCount; ++pass) {
 				stream << std::setprecision(1) << " " << GpuTimers::Name((GpuTimers::Pass)pass) << " " << renderer->timers().recentMs((GpuTimers::Pass)pass);
 			}
+			// The ray tracer, in the last frame: how long the specular layer took on the CPU, and how fast it traced
+			const Specular &rt = renderer->specular();
+			if (renderSettings.rayTracing && rt.layerMs() > 0.0f)
+				stream << " | ray tracing " << rt.layerMs() << " ms, " << rt.rays() / (rt.layerMs() * 1000.0f) << " million rays/s";
 			glfwSetWindowTitle(window, stream.str().c_str());
 		}
 
@@ -582,6 +608,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	{
 		renderSettings.bloom = !renderSettings.bloom;
 		std::cout << "Bloom: " << (renderSettings.bloom ? "on" : "off") << std::endl;
+	}
+	if (key == GLFW_KEY_4 && action == GLFW_PRESS)
+	{
+		renderSettings.rayTracing = !renderSettings.rayTracing;
+		std::cout << "Ray tracing: " << (renderSettings.rayTracing ? "on" : "off") << std::endl;
 	}
 	if (key == GLFW_KEY_F && action == GLFW_PRESS) renderSettings.flashlight = !renderSettings.flashlight;
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;

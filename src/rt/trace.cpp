@@ -12,6 +12,7 @@ namespace {
 using namespace CellBits;
 
 const float infinity = std::numeric_limits<float>::infinity();
+thread_local uint64_t raysTraced = 0;
 const float edgeTolerance = 1e-4f;    // metres along the ray: a hit this close to a cell's edge counts on both sides
 
 // A solid part of a cell: a box from the floor to the ceiling, given by its corners seen from above, in metres from the
@@ -147,6 +148,7 @@ bool TraceCell(const Scene &scene, const Cell &cell, glm::ivec2 c, const Ray &ra
 // cell holds something nearer than where the ray leaves it. A hit only a rounding error beyond a cell's edge is kept
 // while the next cells are searched, so it is never lost.
 bool Walk(const Scene &scene, const Ray &ray, float tMin, float tMax, bool shadow, Hit &hit) {
+	++raysTraced;
 	const glm::vec3 &o = ray.origin, &d = ray.direction;
 	const glm::vec3 start = o + d * tMin;
 	glm::ivec2 cell((int)std::floor(start.x / cellSize), (int)std::floor(start.z / cellSize));
@@ -184,6 +186,10 @@ bool Walk(const Scene &scene, const Ray &ray, float tMin, float tMax, bool shado
 	}
 }
 
+}
+
+uint64_t RaysTraced() {
+	return raysTraced;
 }
 
 bool Trace(const Scene &scene, const Ray &ray, float tMin, float tMax, Hit &hit) {

@@ -32,7 +32,7 @@ static const float bloomStrength = 0.10f;
 static const glm::vec3 bounceLight = glm::vec3(0.8f, 0.75f, 0.6f);
 
 const char *ViewName(View view) {
-	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "map" };
+	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "map" };
 	return names[(int)view];
 }
 
@@ -60,6 +60,11 @@ Renderer::Renderer() {
 	gBufferProgram_.gridCorner = glGetUniformLocation(gBufferProgram_.id, "gridCorner");
 	gBufferProgram_.panelLight = glGetUniformLocation(gBufferProgram_.id, "panelLight");
 	SetSamplers(gBufferProgram_.id, { "materials", "lightGrid" });
+
+	specularBlendProgram_.id = LoadProgram("fullscreen.vert", "specular_blend.frag");
+	specularBlendProgram_.inverseViewProjection = glGetUniformLocation(specularBlendProgram_.id, "inverseViewProjection");
+	specularBlendProgram_.cameraPosition = glGetUniformLocation(specularBlendProgram_.id, "cameraPosition");
+	SetSamplers(specularBlendProgram_.id, { "gNormal", "gEmission", "gDepth", "specularLayer" });
 
 	lightingProgram_.id = LoadProgram("fullscreen.vert", "lighting.frag");
 	lightingProgram_.inverseViewProjection = glGetUniformLocation(lightingProgram_.id, "inverseViewProjection");
@@ -99,8 +104,9 @@ Renderer::Renderer() {
 	debugProgram_.panelSlotsDrawn = glGetUniformLocation(debugProgram_.id, "panelSlotsDrawn");
 	debugProgram_.occlusionOn = glGetUniformLocation(debugProgram_.id, "occlusionOn");
 	debugProgram_.bloomOn = glGetUniformLocation(debugProgram_.id, "bloomOn");
+	debugProgram_.specularDrawn = glGetUniformLocation(debugProgram_.id, "specularDrawn");
 	SetSamplers(debugProgram_.id,
-		{ "gAlbedo", "gNormal", "gEmission", "gDepth", "flashlightDepth", "panelDepths", "occlusion", "bloom" });
+		{ "gAlbedo", "gNormal", "gEmission", "gDepth", "flashlightDepth", "panelDepths", "occlusion", "bloom", "specularLayer" });
 
 	// A sampler object's settings replace those of the texture bound to the same unit, while it is bound there
 	glGenSamplers(1, &rawDepthSampler_);
@@ -121,6 +127,7 @@ Renderer::~Renderer() {
 	glDeleteTextures(1, &materials_);
 	glDeleteProgram(gBufferProgram_.id);
 	glDeleteProgram(lightingProgram_.id);
+	glDeleteProgram(specularBlendProgram_.id);
 	glDeleteProgram(toneMapProgram_.id);
 	glDeleteProgram(fxaaProgram_.id);
 	glDeleteProgram(mapProgram_.id);
@@ -210,7 +217,11 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	scene.flashlightPosition = flashlightPosition;
 	scene.flashlightDirection = forward;
 	scene.cameraPosition = camera.position;
+	scene.viewProjection = viewProjection;
 	scene.inverseViewProjection = inverseViewProjection;
+
+	// The specular layer is traced on the CPU's worker threads while the GPU draws the G-buffer and lights it
+	if (settings.rayTracing) specular_.begin(width, height);
 
 	// 1. The G-buffer
 	timers_.begin(GpuTimers::GBuffer);
@@ -266,6 +277,25 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 
+	// The specular layer over the mirrors and wet floors, once the CPU has finished it
+	timers_.begin(GpuTimers::Specular);
+	const bool specularDrawn = settings.rayTracing && specular_.finish();
+	if (specularDrawn) {
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		glUseProgram(specularBlendProgram_.id);
+		glUniformMatrix4fv(specularBlendProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
+		glUniform3fv(specularBlendProgram_.cameraPosition, 1, &camera.position[0]);
+		BindTexture(0, GL_TEXTURE_2D, gNormal_);
+		BindTexture(1, GL_TEXTURE_2D, gEmission_);
+		BindTexture(2, GL_TEXTURE_2D, gDepth_);
+		BindTexture(3, GL_TEXTURE_2D, specular_.texture());
+		glDrawArrays(GL_TRIANGLES, 0, 3);
+		glDisable(GL_BLEND);
+	}
+
+	timers_.end();
+
 	// 4. Bloom
 	if (settings.bloom) {
 		timers_.begin(GpuTimers::Bloom);
@@ -308,6 +338,8 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glUniform1i(debugProgram_.panelSlotsDrawn, (GLint)shadows_.drawnSlots());
 		glUniform1i(debugProgram_.occlusionOn, settings.occlusion != Occlusion::Off ? 1 : 0);
 		glUniform1i(debugProgram_.bloomOn, settings.bloom ? 1 : 0);
+		glUniform1i(debugProgram_.specularDrawn, specularDrawn ? 1 : 0);
+		BindTexture(8, GL_TEXTURE_2D, specular_.texture());
 		BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
 		BindTexture(1, GL_TEXTURE_2D, gNormal_);
 		BindTexture(2, GL_TEXTURE_2D, gEmission_);

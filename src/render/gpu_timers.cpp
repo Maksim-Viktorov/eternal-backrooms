@@ -11,7 +11,7 @@ GpuTimers::~GpuTimers() {
 }
 
 const char *GpuTimers::Name(Pass pass) {
-	static const char *names[passCount] = { "shadows", "G-buffer", "AO", "lighting", "bloom", "tone mapping", "FXAA" };
+	static const char *names[passCount] = { "shadows", "G-buffer", "AO", "lighting", "specular", "bloom", "tone mapping", "FXAA" };
 	return names[pass];
 }
 
