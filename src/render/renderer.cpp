@@ -24,6 +24,10 @@ static const float flashlightOffset = 0.2f;              // metres to the right 
 static const float flashlightConeDegrees = 26.0f;        // half-angle of the beam's outer edge
 static const float flashlightNear = 0.1f, flashlightFar = 30.0f;    // metres: what its shadow map covers
 
+// How much of the glow, the mean of its six levels, is mixed into the picture: a few percent of their sum, as in
+// Jimenez 2014
+static const float bloomStrength = 0.10f;
+
 // Light that bounces between the walls, floor and ceiling, as irradiance, where all the panels around are on.
 // Each cell gets a share of it, from the light grid; the ray-traced light will replace this stand-in.
 static const glm::vec3 bounceLight = glm::vec3(0.8f, 0.75f, 0.6f);
@@ -67,7 +71,8 @@ Renderer::Renderer() {
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
-	SetSamplers(toneMapProgram_.id, { "hdr" });
+	toneMapProgram_.bloomStrength = glGetUniformLocation(toneMapProgram_.id, "bloomStrength");
+	SetSamplers(toneMapProgram_.id, { "hdr", "bloom" });
 
 	mapProgram_.id = LoadProgram("map.vert", "map.frag");
 	mapProgram_.viewProjection = glGetUniformLocation(mapProgram_.id, "viewProjection");
@@ -139,6 +144,8 @@ void Renderer::resize(int width, int height) {
 	CheckComplete("G-buffer");
 
 	hdrColour_ = CreateTarget(GL_RGBA16F, GL_RGBA, GL_FLOAT, width, height);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);    // the bloom's filters rely on bilinear filtering
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glGenFramebuffers(1, &hdrBuffer_);
 	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColour_, 0);
@@ -223,17 +230,27 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 
-	// 4. Tone mapping, into the target
+	// 4. Bloom
+	if (settings.bloom) {
+		timers_.begin(GpuTimers::Bloom);
+		bloom_.draw(hdrColour_, width, height);
+		timers_.end();
+	}
+
+	// 5. Tone mapping, into the target
 	timers_.begin(GpuTimers::ToneMapping);
 	glBindFramebuffer(GL_FRAMEBUFFER, target);
+	glViewport(0, 0, width, height);
 	glUseProgram(toneMapProgram_.id);
 	glUniform1f(toneMapProgram_.exposure, exposure);
+	glUniform1f(toneMapProgram_.bloomStrength, settings.bloom ? bloomStrength : 0.0f);
 	BindTexture(0, GL_TEXTURE_2D, hdrColour_);
+	BindTexture(1, GL_TEXTURE_2D, bloom_.texture());
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 	timers_.endFrame();
 
-	// 5. A debug view, over the picture
+	// 6. A debug view, over the picture
 	if (settings.view != View::Final) {
 		glUseProgram(debugProgram_.id);
 		glUniform1i(debugProgram_.view, (GLint)settings.view);

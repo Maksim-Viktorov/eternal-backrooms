@@ -2,6 +2,7 @@
 
 #include <app/camera.h>
 #include <render/ambient_occlusion.h>
+#include <render/bloom.h>
 #include <render/gpu_timers.h>
 #include <render/light_grid.h>
 #include <render/shadows.h>
@@ -20,6 +21,7 @@ const char *ViewName(View view);    // as --view takes it: "final", "albedo", ..
 struct RenderSettings {
 	bool flashlight = false;
 	Occlusion occlusion = Occlusion::Ssao;
+	bool bloom = true;
 	View view = View::Final;
 };
 
@@ -29,8 +31,9 @@ struct RenderSettings {
 //   2. ambient occlusion, at half resolution, from the G-buffer's depth and normals
 //   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
 //      so the cost of lighting does not multiply with the number of objects drawn
-//   4. tone mapping: from HDR to the screen's 0..1, with gamma
-//   5. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
+//   4. bloom: the glow around bright lights, from the lit picture
+//   5. tone mapping: from HDR to the screen's 0..1, with the glow mixed in, and gamma
+//   6. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
 // The map view is drawn in a single pass instead, straight into the target.
 class Renderer {
 public:
@@ -67,6 +70,7 @@ private:
 	LightGrid lightGrid_;
 	Shadows shadows_;
 	AmbientOcclusion ambientOcclusion_;
+	Bloom bloom_;
 	GpuTimers timers_;
 
 	struct {
@@ -81,7 +85,7 @@ private:
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;
-		GLint exposure;
+		GLint exposure, bloomStrength;
 	} toneMapProgram_;
 	struct {
 		GLuint id = 0;
