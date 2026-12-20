@@ -17,7 +17,8 @@ uniform sampler2D occlusion;           // ambient occlusion, at half resolution
 uniform bool occlusionOn;
 uniform sampler2D bloom;               // the glow, at half resolution: the sum of its six levels
 uniform bool bloomOn;
-uniform sampler2D specularLayer;       // the ray-traced specular layer, at half resolution (see rt/specular.h)
+uniform sampler2D specularLayer;       // the ray-traced specular layer, coarser than the picture (see rt/specular.h)
+uniform float layerScale;              // pixels along each side of its texels
 uniform bool specularDrawn;            // whether it was traced this frame
 uniform mat4 inverseViewProjection;
 uniform vec3 cameraPosition;
@@ -97,7 +98,7 @@ void main() {
 		return;
 	}
 	if (view == Specular) {    // what the ray tracer saw, tone mapped; black where it traced nothing
-		vec4 s = specularDrawn ? texelFetch(specularLayer, ivec2(gl_FragCoord.xy * 0.5), 0) : vec4(0.0);
+		vec4 s = specularDrawn ? texelFetch(specularLayer, ivec2(gl_FragCoord.xy / layerScale), 0) : vec4(0.0);
 		vec3 c = s.a > 0.0 ? s.rgb : vec3(0.0);
 		finalColour = pow(c / (1.0 + c), vec3(1.0 / 2.2));
 		return;

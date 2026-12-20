@@ -12,6 +12,16 @@
 namespace {
 
 const int tileSize = 16;                                // texels of the layer along each side of a tile
+const int finestScale = 2, coarsestScale = 4;           // pixels of the picture along each side of a texel
+const float budgetMs = 12.0f;                           // how long the layer may take: it is traced while the GPU
+                                                        // draws the G-buffer and lights it, within a 60 FPS frame
+const float raysPerMs = 57000.0f;                       // how many rays the threads trace in a millisecond when busy:
+                                                        // 12 threads of the laptop's Core i5-13500H, which traced
+                                                        // 584,128 in 9.3 ms at the corridor pose, and 823,200 in
+                                                        // 14.5 ms where the flight test is slowest
+const float deadlineMs = 25.0f;                         // after which tiles not yet begun are left as they were
+const int calmFrames = 120;                             // frames on time after which a layer made coarser for being
+                                                        // late is made finer again, a scale at a time
 const int maxBounces = 4;                               // surfaces in a row that may send a ray on: mirrors facing
                                                         // each other show 4 reflections
 const int maxBouncesInside = 6;                         // the same while inside glass or water, as a ray needs two
@@ -86,39 +96,30 @@ glm::vec3 Specular::pixelDirection(float x, float y, int width, int height) cons
 	return glm::normalize(glm::vec3(p) / p.w - scene_.cameraPosition);
 }
 
-void Specular::begin(int width, int height) {
-	if (width != width_ || height != height_) {
-		width_ = width;
-		height_ = height;
-		layerWidth_ = (width + 1) / 2;
-		layerHeight_ = (height + 1) / 2;
-		tilesX_ = (layerWidth_ + tileSize - 1) / tileSize;
-		tilesY_ = (layerHeight_ + tileSize - 1) / tileSize;
-		layer_.assign((size_t)layerWidth_ * layerHeight_, glm::vec4(0.0f));
-		traced_.assign((size_t)tilesX_ * tilesY_, 0);
-		tracedBefore_ = traced_;
-		glBindTexture(GL_TEXTURE_2D, texture_);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, layerWidth_, layerHeight_, 0, GL_RGBA, GL_FLOAT, layer_.data());
-	}
-	begun_ = std::chrono::steady_clock::now();
-	lastDone_ = begun_.time_since_epoch().count();
-	raysNow_ = 0;
-	const float x = width * 0.5f, y = height * 0.5f;
-	coneAngle_ = std::acos(std::min(1.0f, glm::dot(pixelDirection(x, y, width, height), pixelDirection(x, y + 2.0f, width, height))));
+// A layer of width x height pixels at `scale`, empty, in memory and in the texture
+void Specular::resize(int width, int height, int scale) {
+	width_ = width;
+	height_ = height;
+	scale_ = scale;
+	layerWidth_ = (width + scale - 1) / scale;
+	layerHeight_ = (height + scale - 1) / scale;
+	tilesX_ = (layerWidth_ + tileSize - 1) / tileSize;
+	tilesY_ = (layerHeight_ + tileSize - 1) / tileSize;
+	layer_.assign((size_t)layerWidth_ * layerHeight_, glm::vec4(0.0f));
+	traced_.assign((size_t)tilesX_ * tilesY_, 0);
+	tracedBefore_ = traced_;
+	glBindTexture(GL_TEXTURE_2D, texture_);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, layerWidth_, layerHeight_, 0, GL_RGBA, GL_FLOAT, layer_.data());
+}
 
-	// The tiles where something specular can show: where the boxes round mirrors, puddles, water and lilies near the
-	// camera fall on the screen, one texel wider all round for the upsample
-	tracedBefore_.swap(traced_);
-	std::fill(traced_.begin(), traced_.end(), 0);
-	const glm::vec2 picture((float)width, (float)height);
-	auto mark = [&](glm::vec3 lo, glm::vec3 hi) {
+// The rectangles of the screen, in pixels, where something specular can show: where the boxes round mirrors,
+// puddles, water and lilies near the camera fall
+void Specular::findRects() {
+	rects_.clear();
+	const glm::vec2 picture((float)width_, (float)height_);
+	auto add = [&](glm::vec3 lo, glm::vec3 hi) {
 		glm::vec4 r;
-		if (!ScreenRect(scene_.viewProjection, lo, hi, picture, r)) return;
-		glm::ivec2 first = glm::max(glm::ivec2(glm::floor(glm::vec2(r.x, r.y) * 0.5f)) - 1, glm::ivec2(0));
-		glm::ivec2 last = glm::min(glm::ivec2(glm::floor(glm::vec2(r.z, r.w) * 0.5f)) + 1, glm::ivec2(layerWidth_ - 1, layerHeight_ - 1));
-		for (int ty = first.y / tileSize; ty <= last.y / tileSize; ++ty) {
-			for (int tx = first.x / tileSize; tx <= last.x / tileSize; ++tx) traced_[ty * tilesX_ + tx] = 1;
-		}
+		if (ScreenRect(scene_.viewProjection, lo, hi, picture, r)) rects_.push_back(r);
 	};
 	using namespace CellBits;
 	const float w = wallThickness / 2.0f, h = ceilingHeight;
@@ -128,22 +129,78 @@ void Specular::begin(int width, int height) {
 			if (c.flags & missing) continue;
 			const float x0 = (scene_.corner.x + x) * cellSize, z0 = (scene_.corner.y + z) * cellSize;
 			const float x1 = x0 + cellSize, z1 = z0 + cellSize;
-			if (c.flags & mirrorWest) mark(glm::vec3(x0 + w, 0.0f, z0 + w), glm::vec3(x0 + w, h, z1 - w));
-			if (c.flags & mirrorEast) mark(glm::vec3(x1 - w, 0.0f, z0 + w), glm::vec3(x1 - w, h, z1 - w));
-			if (c.flags & mirrorNorth) mark(glm::vec3(x0 + w, 0.0f, z0 + w), glm::vec3(x1 - w, h, z0 + w));
-			if (c.flags & mirrorSouth) mark(glm::vec3(x0 + w, 0.0f, z1 - w), glm::vec3(x1 - w, h, z1 - w));
+			if (c.flags & mirrorWest) add(glm::vec3(x0 + w, 0.0f, z0 + w), glm::vec3(x0 + w, h, z1 - w));
+			if (c.flags & mirrorEast) add(glm::vec3(x1 - w, 0.0f, z0 + w), glm::vec3(x1 - w, h, z1 - w));
+			if (c.flags & mirrorNorth) add(glm::vec3(x0 + w, 0.0f, z0 + w), glm::vec3(x1 - w, h, z0 + w));
+			if (c.flags & mirrorSouth) add(glm::vec3(x0 + w, 0.0f, z1 - w), glm::vec3(x1 - w, h, z1 - w));
 			if (c.puddle >= 0) {
 				const Puddle &p = scene_.puddles[c.puddle];
 				const float r = glm::length(p.halfSize);    // round the blob, however it is turned
-				mark(glm::vec3(p.centre.x - r, 0.0f, p.centre.y - r), glm::vec3(p.centre.x + r, 0.0f, p.centre.y + r));
+				add(glm::vec3(p.centre.x - r, 0.0f, p.centre.y - r), glm::vec3(p.centre.x + r, 0.0f, p.centre.y + r));
 			}
-			if (c.flags & pool) mark(glm::vec3(x0, waterLevel, z0), glm::vec3(x1, waterLevel, z1));
+			if (c.flags & pool) add(glm::vec3(x0, waterLevel, z0), glm::vec3(x1, waterLevel, z1));
 			for (int i = 0; i < c.propCount; ++i) {
 				const glm::vec3 &at = scene_.props[c.firstProp + i].position;
-				mark(at + scene_.lily->bvh.lo(), at + scene_.lily->bvh.hi());
+				add(at + scene_.lily->bvh.lo(), at + scene_.lily->bvh.hi());
 			}
 		}
 	}
+}
+
+// Marks in `tiles` the tiles of a layer at `scale` that the rectangles touch, one texel wider all round for the
+// upsample. Returns how many texels those tiles hold.
+int Specular::markTiles(int scale, std::vector<uint8_t> &tiles) const {
+	const int layerWidth = (width_ + scale - 1) / scale, layerHeight = (height_ + scale - 1) / scale;
+	const int tilesX = (layerWidth + tileSize - 1) / tileSize, tilesY = (layerHeight + tileSize - 1) / tileSize;
+	tiles.assign((size_t)tilesX * tilesY, 0);
+	for (const glm::vec4 &r : rects_) {
+		glm::ivec2 first = glm::max(glm::ivec2(glm::floor(glm::vec2(r.x, r.y) / (float)scale)) - 1, glm::ivec2(0));
+		glm::ivec2 last = glm::min(glm::ivec2(glm::floor(glm::vec2(r.z, r.w) / (float)scale)) + 1, glm::ivec2(layerWidth - 1, layerHeight - 1));
+		for (int ty = first.y / tileSize; ty <= last.y / tileSize; ++ty) {
+			for (int tx = first.x / tileSize; tx <= last.x / tileSize; ++tx) tiles[ty * tilesX + tx] = 1;
+		}
+	}
+	int texels = 0;
+	for (int t = 0; t < tilesX * tilesY; ++t) {
+		if (tiles[t]) texels += std::min(tileSize, layerWidth - t % tilesX * tileSize) * std::min(tileSize, layerHeight - t / tilesX * tileSize);
+	}
+	return texels;
+}
+
+void Specular::begin(int width, int height) {
+	if (width != width_ || height != height_) resize(width, height, scale_);
+	begun_ = std::chrono::steady_clock::now();
+	lastDone_ = begun_.time_since_epoch().count();
+	raysNow_ = 0;
+	texelsDone_ = 0;
+	late_ = false;
+
+	// The scale: the finest at which the tiles where something specular can show would take no longer than the
+	// budget, if a texel takes as many rays as in the last frame. A finer one than in the last frame must fit with a
+	// tenth to spare, so that the scale does not change back and forth from one frame to the next. While the layer
+	// has lately been late, it is coarser still.
+	//
+	// The budget is counted in rays, at the threads' usual speed, rather than from measured times, because the CPU
+	// slows its clock when it has less to do, to save power (to a third of it, at a quarter of the texels): a light
+	// layer then takes nearly as long as a heavy one, and its time says nothing of how much more could be traced.
+	findRects();
+	int fits = coarsestScale;
+	for (int s = finestScale; s < coarsestScale; ++s) {
+		const float ms = (float)markTiles(s, tiles_) * raysPerTexel_ / raysPerMs;
+		if (ms <= (s < fittingScale_ ? 0.9f : 1.0f) * budgetMs) {
+			fits = s;
+			break;
+		}
+	}
+	fittingScale_ = fits;
+	const int scale = std::min(fits + lateSteps_, coarsestScale);
+
+	// At a new scale, a new, empty layer
+	tracedBefore_.swap(traced_);
+	if (scale != scale_) resize(width, height, scale);
+	markTiles(scale_, traced_);
+	const float x = width * 0.5f, y = height * 0.5f;
+	coneAngle_ = std::acos(std::min(1.0f, glm::dot(pixelDirection(x, y, width, height), pixelDirection(x, y + (float)scale_, width, height))));
 
 	// The tiles are traced by the worker threads; those traced last frame but not now are cleared
 	tracing_ = false;
@@ -166,6 +223,16 @@ bool Specular::finish() {
 	waitMs_ = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 	layerMs_ = tracing_ ? std::chrono::duration<float, std::milli>(std::chrono::steady_clock::duration(lastDone_.load()) - begun_.time_since_epoch()).count() : 0.0f;
 	rays_ = raysNow_;
+	// For choosing the next frame's scale: how many rays a texel took, which depends on what is seen; and whether the
+	// layer was late, which makes it a scale coarser, until it has been on time for a while
+	if (texelsDone_ > 0) raysPerTexel_ = (float)rays_ / (float)texelsDone_;
+	if (late_) {
+		lateSteps_ = std::min(lateSteps_ + 1, coarsestScale - finestScale);
+		onTimeFrames_ = 0;
+	} else if (lateSteps_ > 0 && ++onTimeFrames_ >= calmFrames) {
+		--lateSteps_;
+		onTimeFrames_ = 0;
+	}
 
 	// Upload the rows of tiles that were traced this frame or the last (those of the last are cleared now)
 	int firstRow = tilesY_, lastRow = -1;
@@ -184,14 +251,21 @@ bool Specular::finish() {
 }
 
 void Specular::traceTile(int tile) {
+	// A tile not begun by the deadline is left as it was, from the last frame or empty: the CPU is busier than usual
+	// (with other work, or held back by its heat), and the layer is made coarser for a while
+	if (std::chrono::steady_clock::now() - begun_ > std::chrono::duration<float, std::milli>(deadlineMs)) {
+		late_ = true;
+		return;
+	}
 	const uint64_t raysBefore = RaysTraced();
 	const int tx = tile % tilesX_, ty = tile / tilesX_;
+	const int texels = std::min(tileSize, layerWidth_ - tx * tileSize) * std::min(tileSize, layerHeight_ - ty * tileSize);
 	for (int j = ty * tileSize; j < std::min((ty + 1) * tileSize, layerHeight_); ++j) {
 		for (int i = tx * tileSize; i < std::min((tx + 1) * tileSize, layerWidth_); ++i) {
 			glm::vec4 &texel = layer_[(size_t)j * layerWidth_ + i];
 			texel = glm::vec4(0.0f);
 			// The ray from the camera through the middle of the pixel the texel stands for
-			const Ray ray = MakeRay(scene_.cameraPosition, pixelDirection(2.0f * i + 0.5f, 2.0f * j + 0.5f, width_, height_));
+			const Ray ray = MakeRay(scene_.cameraPosition, pixelDirection((float)(scale_ * i) + 0.5f, (float)(scale_ * j) + 0.5f, width_, height_));
 			Hit hit;
 			if (!Trace(scene_, ray, 0.0f, farthest, hit)) continue;
 			Class kind;
@@ -218,6 +292,7 @@ void Specular::traceTile(int tile) {
 		}
 	}
 	raysNow_ += RaysTraced() - raysBefore;
+	texelsDone_ += texels;
 	const int64_t done = std::chrono::steady_clock::now().time_since_epoch().count();
 	int64_t seen = lastDone_.load();
 	while (done > seen && !lastDone_.compare_exchange_weak(seen, done)) {}

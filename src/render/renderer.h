@@ -104,7 +104,7 @@ private:
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;
-		GLint inverseViewProjection, cameraPosition;
+		GLint inverseViewProjection, cameraPosition, layerScale;
 	} specularBlendProgram_;
 	struct {
 		GLuint id = 0;
@@ -121,6 +121,6 @@ private:
 	} mapProgram_;
 	struct {
 		GLuint id = 0;
-		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn, occlusionOn, bloomOn, specularDrawn;
+		GLint view, inverseViewProjection, cameraPosition, flashlightDrawn, panelSlotsDrawn, occlusionOn, bloomOn, specularDrawn, layerScale;
 	} debugProgram_;
 };

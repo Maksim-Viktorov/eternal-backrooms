@@ -53,7 +53,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | `--rt-compare file.png [--frames n]` | As `--screenshot`, without ambient occlusion and ray tracing; then trace and shade the same picture on the CPU, print how far it is from the GPU's, and save both side by side with their difference |
 | `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass and the ray tracer's time and speed, and quit |
 
-The window title shows the frames per second, how long each rendering pass takes on the GPU, and how long the ray tracer took on the CPU and how many rays a second it traced.
+The window title shows the frames per second, how long each rendering pass takes on the GPU, and how long the ray tracer took on the CPU, at what resolution, and how many rays a second it traced.
 
 ## Credits
 

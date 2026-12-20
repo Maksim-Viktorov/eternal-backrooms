@@ -106,6 +106,7 @@ struct FlightTest {
 	double firstFrame = 0.0, slowest = 0.0;    // seconds
 	int tracedFrames = 0;                      // frames with a specular layer, and its time on the CPU in them
 	double tracedMs = 0.0, slowestTracedMs = 0.0, rays = 0.0;
+	int framesAtScale[5] = {};                 // of those frames, how many at each of the layer's scales (2 to 4)
 };
 static FlightTest flight;
 
@@ -530,6 +531,7 @@ int main(int argc, char **argv)
 					flight.tracedMs += rt.layerMs();
 					flight.slowestTracedMs = glm::max(flight.slowestTracedMs, (double)rt.layerMs());
 					flight.rays += (double)rt.rays();
+					++flight.framesAtScale[rt.scale()];
 				}
 			}
 			if (simulatedTime >= flight.stopAt)
@@ -545,8 +547,9 @@ int main(int argc, char **argv)
 					GpuTimers::Pass p = (GpuTimers::Pass)pass;
 					std::cout << "  " << GpuTimers::Name(p) << " " << std::fixed << std::setprecision(2) << timers.averageMs(p) << " / " << timers.slowestMs(p) << " ms";
 				}
-				std::cout << "\nRay tracing: a specular layer in " << flight.tracedFrames << " frames, on the CPU "
-				          << (flight.tracedFrames > 0 ? flight.tracedMs / flight.tracedFrames : 0.0) << " ms on average and "
+				std::cout << "\nRay tracing: a specular layer in " << flight.tracedFrames << " frames (at scale 2: "
+				          << flight.framesAtScale[2] << ", 3: " << flight.framesAtScale[3] << ", 4: " << flight.framesAtScale[4]
+				          << "), on the CPU " << (flight.tracedFrames > 0 ? flight.tracedMs / flight.tracedFrames : 0.0) << " ms on average and "
 				          << flight.slowestTracedMs << " ms at most, "
 				          << (flight.tracedMs > 0.0 ? flight.rays / flight.tracedMs / 1000.0 : 0.0) << " million rays a second" << std::endl;
 				if (flight.slowFrames > 0) exitCode = 1;
@@ -574,7 +577,8 @@ int main(int argc, char **argv)
 			// The ray tracer, in the last frame: how long the specular layer took on the CPU, and how fast it traced
 			const Specular &rt = renderer->specular();
 			if (renderSettings.rayTracing && rt.layerMs() > 0.0f)
-				stream << " | ray tracing " << rt.layerMs() << " ms, " << rt.rays() / (rt.layerMs() * 1000.0f) << " million rays/s";
+				stream << " | ray tracing " << rt.layerMs() << " ms at 1/" << rt.scale() << " resolution, "
+				       << rt.rays() / (rt.layerMs() * 1000.0f) << " million rays/s";
 			glfwSetWindowTitle(window, stream.str().c_str());
 		}
 

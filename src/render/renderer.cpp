@@ -64,6 +64,7 @@ Renderer::Renderer() {
 	specularBlendProgram_.id = LoadProgram("fullscreen.vert", "specular_blend.frag");
 	specularBlendProgram_.inverseViewProjection = glGetUniformLocation(specularBlendProgram_.id, "inverseViewProjection");
 	specularBlendProgram_.cameraPosition = glGetUniformLocation(specularBlendProgram_.id, "cameraPosition");
+	specularBlendProgram_.layerScale = glGetUniformLocation(specularBlendProgram_.id, "layerScale");
 	SetSamplers(specularBlendProgram_.id, { "gNormal", "gEmission", "gDepth", "specularLayer" });
 
 	lightingProgram_.id = LoadProgram("fullscreen.vert", "lighting.frag");
@@ -105,6 +106,7 @@ Renderer::Renderer() {
 	debugProgram_.occlusionOn = glGetUniformLocation(debugProgram_.id, "occlusionOn");
 	debugProgram_.bloomOn = glGetUniformLocation(debugProgram_.id, "bloomOn");
 	debugProgram_.specularDrawn = glGetUniformLocation(debugProgram_.id, "specularDrawn");
+	debugProgram_.layerScale = glGetUniformLocation(debugProgram_.id, "layerScale");
 	SetSamplers(debugProgram_.id,
 		{ "gAlbedo", "gNormal", "gEmission", "gDepth", "flashlightDepth", "panelDepths", "occlusion", "bloom", "specularLayer" });
 
@@ -286,6 +288,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glUseProgram(specularBlendProgram_.id);
 		glUniformMatrix4fv(specularBlendProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
 		glUniform3fv(specularBlendProgram_.cameraPosition, 1, &camera.position[0]);
+		glUniform1f(specularBlendProgram_.layerScale, (float)specular_.scale());
 		BindTexture(0, GL_TEXTURE_2D, gNormal_);
 		BindTexture(1, GL_TEXTURE_2D, gEmission_);
 		BindTexture(2, GL_TEXTURE_2D, gDepth_);
@@ -339,6 +342,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glUniform1i(debugProgram_.occlusionOn, settings.occlusion != Occlusion::Off ? 1 : 0);
 		glUniform1i(debugProgram_.bloomOn, settings.bloom ? 1 : 0);
 		glUniform1i(debugProgram_.specularDrawn, specularDrawn ? 1 : 0);
+		glUniform1f(debugProgram_.layerScale, (float)specular_.scale());
 		BindTexture(8, GL_TEXTURE_2D, specular_.texture());
 		BindTexture(0, GL_TEXTURE_2D, gAlbedo_);
 		BindTexture(1, GL_TEXTURE_2D, gNormal_);

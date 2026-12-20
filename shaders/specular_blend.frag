@@ -1,8 +1,9 @@
 #version 330 core
 
 // The specular layer over the lit picture, where it shows mirrors and wet floors: what the ray tracer saw in them
-// (see rt/specular.h). The layer is half as wide and high as the picture, so each pixel takes it from the four
-// texels around it, weighted by how near they are (bilinear), leaving out those that saw another kind of surface
+// (see rt/specular.h). The layer is coarser than the picture, its texels `layerScale` pixels wide and high, so each
+// pixel takes it from the four texels around it, weighted by how near they are (bilinear), leaving out those that
+// saw another kind of surface
 // and favouring those that saw it at the same distance (a joint bilateral upsample, Kopf et al. 2007), as the
 // ambient occlusion is read in lighting.frag. It is blended with glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA):
 // out of (colour * w, w), w of the layer over 1 - w of the picture.
@@ -14,6 +15,7 @@ uniform sampler2D gNormal;
 uniform sampler2D gEmission;
 uniform sampler2D gDepth;
 uniform sampler2D specularLayer;
+uniform float layerScale;
 uniform mat4 inverseViewProjection;
 uniform vec3 cameraPosition;
 
@@ -51,8 +53,9 @@ void main() {
 		w = normalWetness.w * (0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0));
 	}
 
-	// Texel (i, j) stands for the pixel (2i, 2j), so this pixel lies at (x - 0.5) / 2 among the texels
-	vec2 q = (gl_FragCoord.xy - 0.5) * 0.5;
+	// Texel (i, j) stands for the pixel (s i, s j), at the layer's scale s, so this pixel lies at (x - 0.5) / s among
+	// the texels
+	vec2 q = (gl_FragCoord.xy - 0.5) / layerScale;
 	ivec2 base = ivec2(floor(q));
 	vec2 f = q - vec2(base);
 	ivec2 last = textureSize(specularLayer, 0) - 1;
