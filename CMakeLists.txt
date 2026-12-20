@@ -45,6 +45,7 @@ add_executable(backrooms
 	src/render/texture.cpp
 	src/rt/bvh.cpp
 	src/rt/job_pool.cpp
+	src/rt/probes.cpp
 	src/rt/scene.cpp
 	src/rt/shade.cpp
 	src/rt/specular.cpp
@@ -129,3 +130,24 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(rt_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME rt COMMAND rt_test)
+
+# Tests for the light probes
+add_executable(probe_test
+	tests/probe_test.cpp
+	src/rt/bvh.cpp
+	src/rt/job_pool.cpp
+	src/rt/probes.cpp
+	src/rt/scene.cpp
+	src/rt/shade.cpp
+	src/rt/trace.cpp
+	src/world/chunk.cpp
+	src/world/chunk_mesh.cpp
+	src/world/collision.cpp
+	src/world/props.cpp
+)
+target_include_directories(probe_test PRIVATE src/)
+target_link_libraries(probe_test glad Threads::Threads)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(probe_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME probes COMMAND probe_test)

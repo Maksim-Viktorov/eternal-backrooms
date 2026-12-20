@@ -5,6 +5,7 @@
 #include <world/props.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/type_precision.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,8 @@
 // The maze is kept as a grid of cells, the same 64 x 64 cells around the camera as the light grid's
 // (render/light_grid.h). Each cell knows its own walls, the posts and pillars at its corners, and so on: everything
 // within the cell's square, so a ray only needs the cells it passes through.
+
+class ProbeField;
 
 // A prop's mesh as the ray tracer needs it: a BVH over its triangles, and what each triangle and corner is
 struct TracedMesh {
@@ -63,6 +66,7 @@ public:
 	static const int size = 64;    // cells along x and along z, as in render/light_grid.h
 
 	glm::ivec2 corner = glm::ivec2(0);    // the cell of cells[0], counted from the origin chunk's corner
+	glm::i64vec2 originCell = glm::i64vec2(0);    // the origin chunk's corner, counted in cells from chunk (0, 0)'s
 	std::vector<Cell> cells;              // size * size, row by row
 	std::vector<Puddle> puddles;          // their centres measured from the origin
 	std::vector<SceneProp> props;         // sorted by cell
@@ -71,6 +75,8 @@ public:
 	// The lights, as the renderer sets them (see render/renderer.cpp)
 	glm::vec3 panelLight = glm::vec3(0.0f);       // a panel's radiance at full brightness
 	glm::vec3 bounceLight = glm::vec3(0.0f);      // irradiance from bounced light where all panels are on
+	const ProbeField *probes = NULL;              // the bounced light ray traced (rt/probes.h); without them,
+	                                              // bounceLight shared out as the light grid says
 	glm::vec3 flashlightLight = glm::vec3(0.0f);  // its intensity; 0 when it is off
 	glm::vec3 flashlightPosition = glm::vec3(0.0f), flashlightDirection = glm::vec3(0.0f, 0.0f, -1.0f);
 

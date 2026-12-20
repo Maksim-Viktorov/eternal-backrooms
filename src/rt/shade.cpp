@@ -1,5 +1,6 @@
 #include <rt/shade.h>
 
+#include <rt/probes.h>
 #include <world/chunk_mesh.h>
 
 #include <algorithm>
@@ -89,38 +90,60 @@ glm::vec3 Reflectance(glm::vec3 N, glm::vec3 V, glm::vec3 L, float NdotL, glm::v
 	return (1.0f - F) * albedo / pi + F * specular;
 }
 
-// As the GPU, but with a shadow ray where the GPU reads a panel's shadow map: hard-edged, where the GPU's are softened
+// The irradiance at `position`, facing N, from the panel of cell c: 0 if it does not shine there, or something hides
+// it. L is the direction towards it and distance2 its distance squared. As the GPU works it out, but with a shadow ray
+// where the GPU reads a panel's shadow map: hard-edged, where the GPU's are softened.
+glm::vec3 PanelIrradiance(const Scene &scene, glm::ivec2 c, glm::vec3 position, glm::vec3 N, glm::vec3 &L, float &distance2) {
+	const Cell *data = scene.cellAt(c);
+	if (data == NULL || data->brightness <= 0.0f) return glm::vec3(0.0f);
+
+	glm::vec3 toLight = glm::vec3(c.x * cellSize, 0.0f, c.y * cellSize) + panelInCell - position;
+	distance2 = glm::dot(toLight, toLight);
+	L = toLight / std::sqrt(distance2);
+	float NdotL = glm::dot(N, L);
+	if (NdotL <= 0.0f || L.y <= 0.0f) return glm::vec3(0.0f);
+
+	float intensity = data->brightness * panelArea * L.y;
+	float window = glm::clamp(1.0f - std::pow(distance2 / (lightRange * lightRange), 2.0f), 0.0f, 1.0f);
+	glm::vec3 E = scene.panelLight * intensity * NdotL * window * window / (distance2 + 0.25f);
+	if (std::max(E.r, std::max(E.g, E.b)) < 0.002f) return glm::vec3(0.0f);
+	if (data->flags & shadowMap) {
+		if (Blocked(scene, position + N * 0.02f, position + toLight)) return glm::vec3(0.0f);
+	} else if (!WallFree(scene, glm::vec2(position.x, position.z), glm::vec2(position.x + toLight.x, position.z + toLight.z))) {
+		return glm::vec3(0.0f);
+	}
+	return E;
+}
+
 glm::vec3 PanelLighting(const Scene &scene, glm::vec3 position, glm::vec3 N, glm::vec3 V, glm::vec3 albedo, float roughness) {
 	glm::ivec2 cell = glm::ivec2(glm::floor(glm::vec2(position.x, position.z) / cellSize));
 	float alpha = roughness * roughness;
 	glm::vec3 radiance(0.0f);
 	for (int dz = -3; dz <= 3; ++dz) {
 		for (int dx = -3; dx <= 3; ++dx) {
-			glm::ivec2 c = cell + glm::ivec2(dx, dz);
-			const Cell *data = scene.cellAt(c);
-			if (data == NULL || data->brightness <= 0.0f) continue;
-
-			glm::vec3 toLight = glm::vec3(c.x * cellSize, 0.0f, c.y * cellSize) + panelInCell - position;
-			float distance2 = glm::dot(toLight, toLight);
-			glm::vec3 L = toLight / std::sqrt(distance2);
-			float NdotL = glm::dot(N, L);
-			if (NdotL <= 0.0f || L.y <= 0.0f) continue;
-
-			float intensity = data->brightness * panelArea * L.y;
-			float window = glm::clamp(1.0f - std::pow(distance2 / (lightRange * lightRange), 2.0f), 0.0f, 1.0f);
-			glm::vec3 E = scene.panelLight * intensity * NdotL * window * window / (distance2 + 0.25f);
-			if (std::max(E.r, std::max(E.g, E.b)) < 0.002f) continue;
-			if (data->flags & shadowMap) {
-				if (Blocked(scene, position + N * 0.02f, position + toLight)) continue;
-			} else if (!WallFree(scene, glm::vec2(position.x, position.z), glm::vec2(position.x + toLight.x, position.z + toLight.z))) {
-				continue;
-			}
-
+			glm::vec3 L;
+			float distance2;
+			glm::vec3 E = PanelIrradiance(scene, cell + glm::ivec2(dx, dz), position, N, L, distance2);
+			if (E == glm::vec3(0.0f)) continue;
 			float alphaWide = std::min(1.0f, alpha + 0.3f / std::sqrt(distance2));
-			radiance += E * Reflectance(N, V, L, NdotL, albedo, alpha, alphaWide);
+			radiance += E * Reflectance(N, V, L, glm::dot(N, L), albedo, alpha, alphaWide);
 		}
 	}
 	return radiance;
+}
+
+// The light arriving at a point from all the panels around it that nothing hides, before the surface reflects any
+glm::vec3 DirectIrradiance(const Scene &scene, glm::vec3 position, glm::vec3 N) {
+	glm::ivec2 cell = glm::ivec2(glm::floor(glm::vec2(position.x, position.z) / cellSize));
+	glm::vec3 irradiance(0.0f);
+	for (int dz = -3; dz <= 3; ++dz) {
+		for (int dx = -3; dx <= 3; ++dx) {
+			glm::vec3 L;
+			float distance2;
+			irradiance += PanelIrradiance(scene, cell + glm::ivec2(dx, dz), position, N, L, distance2);
+		}
+	}
+	return irradiance;
 }
 
 glm::vec3 FlashlightLighting(const Scene &scene, glm::vec3 position, glm::vec3 N, glm::vec3 V, glm::vec3 albedo, float roughness) {
@@ -136,6 +159,49 @@ glm::vec3 FlashlightLighting(const Scene &scene, glm::vec3 position, glm::vec3 N
 	if (Blocked(scene, position + N * 0.01f, scene.flashlightPosition)) return glm::vec3(0.0f);
 	float alpha = roughness * roughness;
 	return E * Reflectance(N, V, L, NdotL, albedo, alpha, std::min(1.0f, alpha + 0.02f));
+}
+
+// The irradiance from the light probes, as shaders/lighting.frag reads it: from the probes of the four cells nearest
+// to the point that no wall cuts off from its own cell, at both heights, weighted by how near they are and by how
+// much they face the surface (as DDGI does), leaving out those not traced yet. False where none is left.
+bool ProbeIrradiance(const Scene &scene, glm::vec3 position, glm::vec3 N, glm::vec3 &irradiance) {
+	const ProbeField &probes = *scene.probes;
+	// The cells of a point a little off the surface, so that a wall's face counts as in the cell it faces
+	const glm::vec3 p = position + N * 0.1f;
+	const glm::ivec2 own = glm::ivec2(glm::floor(glm::vec2(p.x, p.z) / cellSize));
+	const glm::vec2 s = glm::vec2(p.x, p.z) / cellSize - 0.5f;    // in cells, from the middle of cell (0, 0)
+	const glm::ivec2 base = glm::ivec2(glm::floor(s));
+	const glm::vec2 f = s - glm::vec2(base);
+	const float up = glm::clamp((p.y - ProbeField::height(0)) / (ProbeField::height(1) - ProbeField::height(0)), 0.0f, 1.0f);
+	glm::vec3 sum(0.0f);
+	float weights = 0.0f;
+	for (int j = 0; j < 2; ++j) {
+		for (int i = 0; i < 2; ++i) {
+			const glm::ivec2 c = base + glm::ivec2(i, j);
+			const glm::i64vec2 cell = scene.originCell + glm::i64vec2(c);
+			if (!probes.inGrid(cell)) continue;
+			if (c != own && !Open(scene, own, c)) continue;
+			const float closeness = (i == 1 ? f.x : 1.0f - f.x) * (j == 1 ? f.y : 1.0f - f.y);
+			for (int level = 0; level < ProbeField::levels; ++level) {
+				const glm::vec3 probe((c.x + 0.5f) * cellSize, ProbeField::height(level), (c.y + 0.5f) * cellSize);
+				const float facing = 0.5f * (glm::dot(glm::normalize(probe - position), N) + 1.0f);
+				const glm::vec4 e = probes.sample(cell, level, N);
+				const float w = closeness * (level == 1 ? up : 1.0f - up) * (facing * facing + 0.2f) * e.a;
+				sum += w * glm::vec3(e);
+				weights += w;
+			}
+		}
+	}
+	if (weights <= 0.0f) return false;
+	irradiance = sum / weights;
+	return true;
+}
+
+// A surface's colour, as shaders/gbuffer.frag records it: wet carpet is the carpet, darkened where it is wet
+glm::vec3 Albedo(const MaterialTextures &textures, const Hit &hit, float footprint) {
+	return hit.material == WetCarpet
+		? textures.sample(Carpet, SurfaceUV(hit), footprint) * (1.0f - 0.45f * hit.wetness)
+		: textures.sample(hit.material, SurfaceUV(hit), footprint);
 }
 
 }
@@ -202,19 +268,27 @@ glm::vec3 MaterialTextures::sample(int material, glm::vec2 uv, float footprint) 
 }
 
 glm::vec3 Shade(const Scene &scene, const MaterialTextures &textures, const Hit &hit, glm::vec3 direction, float footprint) {
-	// The surface, as shaders/gbuffer.frag records it: wet carpet is the carpet, darkened where it is wet
-	glm::vec3 albedo = hit.material == WetCarpet
-		? textures.sample(Carpet, SurfaceUV(hit), footprint) * (1.0f - 0.45f * hit.wetness)
-		: textures.sample(hit.material, SurfaceUV(hit), footprint);
+	const glm::vec3 albedo = Albedo(textures, hit, footprint);
 	const glm::vec3 N = hit.normal, V = -direction;
 	const float r = roughness[hit.material];
 
 	// And lit as shaders/lighting.frag lights it
 	glm::vec3 colour = PanelLighting(scene, hit.position, N, V, albedo, r);
 	colour += FlashlightLighting(scene, hit.position, N, V, albedo, r);
-	colour += albedo / pi * scene.bounceLight * BounceShare(scene, hit.position);
+	colour += albedo / pi * BouncedIrradiance(scene, hit.position, N);
 	if (hit.material == PanelDiffuser) colour += scene.panelLight * scene.cellAt(hit.cell)->brightness;
 	return colour;
+}
+
+glm::vec3 ShadeDiffuse(const Scene &scene, const MaterialTextures &textures, const Hit &hit, glm::vec3 direction, float footprint) {
+	const glm::vec3 N = glm::dot(hit.normal, direction) > 0.0f ? -hit.normal : hit.normal;    // the side the ray came from
+	return Albedo(textures, hit, footprint) / pi * (DirectIrradiance(scene, hit.position, N) + BouncedIrradiance(scene, hit.position, N));
+}
+
+glm::vec3 BouncedIrradiance(const Scene &scene, glm::vec3 position, glm::vec3 N) {
+	glm::vec3 irradiance;
+	if (scene.probes != NULL && ProbeIrradiance(scene, position, N, irradiance)) return irradiance;
+	return scene.bounceLight * BounceShare(scene, position);
 }
 
 const glm::vec3 hazeColour(0.23f, 0.19f, 0.085f);

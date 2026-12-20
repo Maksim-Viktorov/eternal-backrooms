@@ -38,6 +38,15 @@ private:
 // and without ambient occlusion. `footprint` is how many metres of the surface the ray's cone covers, for the texture.
 glm::vec3 Shade(const Scene &scene, const MaterialTextures &textures, const Hit &hit, glm::vec3 direction, float footprint);
 
+// The light the surface at `hit` sends back along the ray, as the light probes see it (rt/probes.h): diffuse only,
+// from the panels near it that nothing hides and the bounced light; and without the light a panel gives off itself,
+// as the lighting pass adds that straight from the panel, so a probe that kept it would count it twice
+glm::vec3 ShadeDiffuse(const Scene &scene, const MaterialTextures &textures, const Hit &hit, glm::vec3 direction, float footprint);
+
+// The irradiance of the bounced light at a point of a surface facing N: from the scene's light probes, read as
+// shaders/lighting.frag reads them; or, where there are none or none near has been traced, the light grid's stand-in
+glm::vec3 BouncedIrradiance(const Scene &scene, glm::vec3 position, glm::vec3 N);
+
 // The colour of the distance, as shaders/lighting.frag has it
 extern const glm::vec3 hazeColour;
 
