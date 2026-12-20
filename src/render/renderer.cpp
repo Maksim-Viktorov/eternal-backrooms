@@ -72,6 +72,10 @@ Renderer::Renderer() {
 	toneMapProgram_.bloomStrength = glGetUniformLocation(toneMapProgram_.id, "bloomStrength");
 	SetSamplers(toneMapProgram_.id, { "hdr", "bloom", "logExposure" });
 
+	fxaaProgram_.id = LoadProgram("fullscreen.vert", "fxaa.frag");
+	fxaaProgram_.pixel = glGetUniformLocation(fxaaProgram_.id, "pixel");
+	SetSamplers(fxaaProgram_.id, { "picture" });
+
 	mapProgram_.id = LoadProgram("map.vert", "map.frag");
 	mapProgram_.viewProjection = glGetUniformLocation(mapProgram_.id, "viewProjection");
 	mapProgram_.chunkOffset = glGetUniformLocation(mapProgram_.id, "chunkOffset");
@@ -111,6 +115,7 @@ Renderer::~Renderer() {
 	glDeleteProgram(gBufferProgram_.id);
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(toneMapProgram_.id);
+	glDeleteProgram(fxaaProgram_.id);
 	glDeleteProgram(mapProgram_.id);
 	glDeleteProgram(debugProgram_.id);
 }
@@ -118,9 +123,10 @@ Renderer::~Renderer() {
 void Renderer::freeTargets() {
 	glDeleteFramebuffers(1, &gBuffer_);
 	glDeleteFramebuffers(1, &hdrBuffer_);
-	const GLuint textures[] = { gAlbedo_, gNormal_, gEmission_, gDepth_, hdrColour_ };
-	glDeleteTextures(5, textures);
-	gBuffer_ = hdrBuffer_ = gAlbedo_ = gNormal_ = gEmission_ = gDepth_ = hdrColour_ = 0;
+	glDeleteFramebuffers(1, &ldrBuffer_);
+	const GLuint textures[] = { gAlbedo_, gNormal_, gEmission_, gDepth_, hdrColour_, ldrColour_ };
+	glDeleteTextures(6, textures);
+	gBuffer_ = hdrBuffer_ = ldrBuffer_ = gAlbedo_ = gNormal_ = gEmission_ = gDepth_ = hdrColour_ = ldrColour_ = 0;
 }
 
 void Renderer::resize(int width, int height) {
@@ -150,6 +156,15 @@ void Renderer::resize(int width, int height) {
 	glBindFramebuffer(GL_FRAMEBUFFER, hdrBuffer_);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hdrColour_, 0);
 	CheckComplete("HDR");
+
+	// 8 bits are enough after tone mapping and gamma, as on the screen; FXAA reads it with bilinear filtering
+	ldrColour_ = CreateTarget(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, width, height);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glGenFramebuffers(1, &ldrBuffer_);
+	glBindFramebuffer(GL_FRAMEBUFFER, ldrBuffer_);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ldrColour_, 0);
+	CheckComplete("LDR");
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -237,11 +252,11 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		timers_.end();
 	}
 
-	// 5. Tone mapping, into the target, after measuring the picture for the exposure
+	// 5. Tone mapping, after measuring the picture for the exposure
 	timers_.begin(GpuTimers::ToneMapping);
 	autoExposure_.update(hdrColour_, width, height, time - lastTime_);
 	lastTime_ = time;
-	glBindFramebuffer(GL_FRAMEBUFFER, target);
+	glBindFramebuffer(GL_FRAMEBUFFER, ldrBuffer_);
 	glViewport(0, 0, width, height);
 	glUseProgram(toneMapProgram_.id);
 	glUniform1f(toneMapProgram_.bloomStrength, settings.bloom ? bloomStrength : 0.0f);
@@ -250,9 +265,18 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(2, GL_TEXTURE_2D, autoExposure_.texture());
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
+
+	// 6. FXAA, into the target
+	timers_.begin(GpuTimers::Fxaa);
+	glBindFramebuffer(GL_FRAMEBUFFER, target);
+	glUseProgram(fxaaProgram_.id);
+	glUniform2f(fxaaProgram_.pixel, 1.0f / width, 1.0f / height);
+	BindTexture(0, GL_TEXTURE_2D, ldrColour_);
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+	timers_.end();
 	timers_.endFrame();
 
-	// 6. A debug view, over the picture
+	// 7. A debug view, over the picture
 	if (settings.view != View::Final) {
 		glUseProgram(debugProgram_.id);
 		glUniform1i(debugProgram_.view, (GLint)settings.view);
