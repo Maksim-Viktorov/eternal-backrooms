@@ -21,7 +21,7 @@ const char *ViewName(View view);    // as --view takes it: "final", "albedo", ..
 // What to draw, besides the maze itself
 struct RenderSettings {
 	bool flashlight = false;
-	Occlusion occlusion = Occlusion::Ssao;
+	Occlusion occlusion = Occlusion::Gtao;
 	bool bloom = true;
 	View view = View::Final;
 };
