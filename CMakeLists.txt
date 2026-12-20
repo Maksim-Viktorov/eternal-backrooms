@@ -106,6 +106,7 @@ add_test(NAME world COMMAND world_test)
 # Tests for the ray tracer
 add_executable(rt_test
 	tests/rt_test.cpp
+	src/rt/bvh.cpp
 	src/rt/job_pool.cpp
 )
 target_include_directories(rt_test PRIVATE src/)
