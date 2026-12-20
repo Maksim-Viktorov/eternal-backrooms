@@ -11,7 +11,6 @@
 #include <vector>
 
 // How bright the picture is made before tone mapping
-static const float exposure = 1.2f;
 
 // The light a ceiling panel gives off at full brightness: a warm white fluorescent tube, as radiance.
 // A panel of 0.78 square metres then lights the floor 2.7 m below it with an irradiance of 1.
@@ -70,9 +69,8 @@ Renderer::Renderer() {
 	SetSamplers(lightingProgram_.id, { "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows", "occlusion" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
-	toneMapProgram_.exposure = glGetUniformLocation(toneMapProgram_.id, "exposure");
 	toneMapProgram_.bloomStrength = glGetUniformLocation(toneMapProgram_.id, "bloomStrength");
-	SetSamplers(toneMapProgram_.id, { "hdr", "bloom" });
+	SetSamplers(toneMapProgram_.id, { "hdr", "bloom", "logExposure" });
 
 	mapProgram_.id = LoadProgram("map.vert", "map.frag");
 	mapProgram_.viewProjection = glGetUniformLocation(mapProgram_.id, "viewProjection");
@@ -239,15 +237,17 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		timers_.end();
 	}
 
-	// 5. Tone mapping, into the target
+	// 5. Tone mapping, into the target, after measuring the picture for the exposure
 	timers_.begin(GpuTimers::ToneMapping);
+	autoExposure_.update(hdrColour_, width, height, time - lastTime_);
+	lastTime_ = time;
 	glBindFramebuffer(GL_FRAMEBUFFER, target);
 	glViewport(0, 0, width, height);
 	glUseProgram(toneMapProgram_.id);
-	glUniform1f(toneMapProgram_.exposure, exposure);
 	glUniform1f(toneMapProgram_.bloomStrength, settings.bloom ? bloomStrength : 0.0f);
 	BindTexture(0, GL_TEXTURE_2D, hdrColour_);
 	BindTexture(1, GL_TEXTURE_2D, bloom_.texture());
+	BindTexture(2, GL_TEXTURE_2D, autoExposure_.texture());
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();
 	timers_.endFrame();

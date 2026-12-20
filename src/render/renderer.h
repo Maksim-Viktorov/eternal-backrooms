@@ -2,6 +2,7 @@
 
 #include <app/camera.h>
 #include <render/ambient_occlusion.h>
+#include <render/auto_exposure.h>
 #include <render/bloom.h>
 #include <render/gpu_timers.h>
 #include <render/light_grid.h>
@@ -32,7 +33,8 @@ struct RenderSettings {
 //   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
 //      so the cost of lighting does not multiply with the number of objects drawn
 //   4. bloom: the glow around bright lights, from the lit picture
-//   5. tone mapping: from HDR to the screen's 0..1, with the glow mixed in, and gamma
+//   5. tone mapping: from HDR to the screen's 0..1, with the glow mixed in, at an exposure that adapts to the picture,
+//      and gamma
 //   6. a debug view, if one is chosen, then shows what the picture is made of instead of the picture
 // The map view is drawn in a single pass instead, straight into the target.
 class Renderer {
@@ -71,6 +73,8 @@ private:
 	Shadows shadows_;
 	AmbientOcclusion ambientOcclusion_;
 	Bloom bloom_;
+	AutoExposure autoExposure_;
+	float lastTime_ = 0.0f;    // the time of the last frame drawn, for the exposure's adaptation
 	GpuTimers timers_;
 
 	struct {
@@ -85,7 +89,7 @@ private:
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;
-		GLint exposure, bloomStrength;
+		GLint bloomStrength;
 	} toneMapProgram_;
 	struct {
 		GLuint id = 0;

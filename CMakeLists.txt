@@ -34,6 +34,7 @@ add_executable(backrooms
 	src/app/camera.cpp
 	src/app/player.cpp
 	src/render/ambient_occlusion.cpp
+	src/render/auto_exposure.cpp
 	src/render/bloom.cpp
 	src/render/gl_helpers.cpp
 	src/render/gpu_timers.cpp
