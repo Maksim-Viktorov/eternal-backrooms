@@ -37,7 +37,8 @@ static bool SameLayout(const ChunkLayout &a, const ChunkLayout &b) {
 		&& std::memcmp(a.flicker, b.flicker, sizeof a.flicker) == 0
 		&& a.pillars == b.pillars
 		&& std::memcmp(a.mirrorX, b.mirrorX, sizeof a.mirrorX) == 0
-		&& std::memcmp(a.mirrorZ, b.mirrorZ, sizeof a.mirrorZ) == 0;
+		&& std::memcmp(a.mirrorZ, b.mirrorZ, sizeof a.mirrorZ) == 0
+		&& a.puddles == b.puddles;
 }
 
 // Rounding down also for negative numbers, and value noise that stays in [0, 1) and changes gradually
@@ -312,6 +313,41 @@ static void TestMirrors() {
 	std::cout << corridors << " of " << chunks << " chunks have a mirror corridor" << std::endl;
 }
 
+// Puddles lie on carpet only, at most one in a cell, and their wet part keeps clear of the walls round the cell
+// (it is dry on a square half a wall's thickness inside the cell's edges). Their middle is wet.
+static void TestPuddles() {
+	bool onCarpet = true, onePerCell = true, inside = true, wetMiddle = true;
+	int puddles = 0;
+	for (uint64_t seed = 1; seed <= 10; ++seed) {
+		for (int64_t z = -5; z <= 5; ++z) {
+			for (int64_t x = -5; x <= 5; ++x) {
+				ChunkLayout c = GenerateChunk(seed, { x, z });
+				bool taken[chunkCells][chunkCells] = {};
+				for (const Puddle &p : c.puddles) {
+					++puddles;
+					if (c.zone == Zone::DarkSector || c.zone == Zone::FloodedTiles) onCarpet = false;
+					if (taken[p.cell.y][p.cell.x]) onePerCell = false;
+					taken[p.cell.y][p.cell.x] = true;
+					if (PuddleWetness(PuddleLocal(p, p.centre)) != 1.0f) wetMiddle = false;
+					glm::vec2 lo = glm::vec2(p.cell) * cellSize + 0.5f * wallThickness, hi = glm::vec2(p.cell + 1) * cellSize - 0.5f * wallThickness;
+					for (int i = 0; i <= 64; ++i) {
+						float f = i / 64.0f;
+						for (glm::vec2 q : { glm::vec2(glm::mix(lo.x, hi.x, f), lo.y), glm::vec2(glm::mix(lo.x, hi.x, f), hi.y),
+							glm::vec2(lo.x, glm::mix(lo.y, hi.y, f)), glm::vec2(hi.x, glm::mix(lo.y, hi.y, f)) }) {
+							if (PuddleWetness(PuddleLocal(p, q)) > 0.0f) inside = false;
+						}
+					}
+				}
+			}
+		}
+	}
+	CHECK(puddles > 0);
+	CHECK(onCarpet);
+	CHECK(onePerCell);
+	CHECK(inside);
+	CHECK(wetMiddle);
+}
+
 // The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front),
 // none is degenerate, and nothing lies outside the chunk or above the ceiling
 static void TestMesh() {
@@ -391,6 +427,7 @@ int main() {
 	TestShowcaseRoom();
 	TestPillarsInside();
 	TestMirrors();
+	TestPuddles();
 	TestMesh();
 	TestPanelBrightness();
 	TestZoneShares();

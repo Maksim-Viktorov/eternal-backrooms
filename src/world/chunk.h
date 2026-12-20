@@ -39,6 +39,25 @@ Zone ZoneAt(uint64_t seed, ChunkCoord coord);
 // A cell's ceiling panel
 enum class Light : uint8_t { None, On, Flickering, Off };
 
+// A wet patch on the carpet, inside one cell: an irregular blob around `centre`, stretched to `halfSize` along its own
+// axes, which are turned by `angle` from x and z
+struct Puddle {
+	glm::ivec2 cell;       // counted in cells from the chunk's corner
+	glm::vec2 centre;      // metres from the chunk's corner
+	glm::vec2 halfSize;    // metres
+	float angle;           // radians
+};
+inline bool operator==(const Puddle &a, const Puddle &b) {
+	return a.cell == b.cell && a.centre == b.centre && a.halfSize == b.halfSize && a.angle == b.angle;
+}
+
+// Where a point (metres from the chunk's corner) is in a puddle's own coordinates, in which its half sizes are 1
+glm::vec2 PuddleLocal(const Puddle &puddle, glm::vec2 point);
+
+// How wet a puddle is at a point given in its own coordinates, from 0 (dry) to 1: a blob whose edge wanders in and out
+// and fades over a few centimetres. It is 0 beyond 0.97 of the half sizes. shaders/gbuffer.frag has the same function.
+float PuddleWetness(glm::vec2 local);
+
 struct ChunkLayout {
 	ChunkCoord coord;
 	Zone zone = Zone::YellowRooms;
@@ -62,6 +81,9 @@ struct ChunkLayout {
 	// as each chunk builds only those faces of the walls on its borders.
 	uint8_t mirrorX[chunkCells][chunkCells + 1] = {};
 	uint8_t mirrorZ[chunkCells + 1][chunkCells] = {};
+
+	// Wet patches on the carpet, at most one in a cell
+	std::vector<Puddle> puddles;
 
 	// Each cell's ceiling panel, and the pattern a flickering one follows
 	Light light[chunkCells][chunkCells] = {};

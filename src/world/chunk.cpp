@@ -2,6 +2,7 @@
 #include <world/hash.h>
 
 #include <algorithm>
+#include <cmath>
 
 const char *ZoneName(Zone zone) {
 	switch (zone) {
@@ -225,6 +226,28 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
+	// Wet patches on the carpet: the showcase room always has one, in the middle of the floor
+	if (spawn) {
+		layout.puddles.push_back(Puddle{ glm::ivec2(2, 2), glm::vec2(2.5f * cellSize), glm::vec2(0.95f, 0.7f), 0.5f });
+	} else if (layout.zone == Zone::YellowRooms || layout.zone == Zone::Overgrowth || layout.zone == Zone::PillarHall) {
+		Rng puddles(Hash(seed, coord.x, coord.z, Purpose::Puddles));
+		const float chance = layout.zone == Zone::Overgrowth ? 0.10f : 0.05f;
+		for (int z = 0; z < n; ++z) {
+			for (int x = 0; x < n; ++x) {
+				if (!puddles.chance(chance)) continue;
+				Puddle p;
+				p.cell = glm::ivec2(x, z);
+				p.halfSize = glm::vec2(0.35f + 0.45f * puddles.uniform(), 0.35f + 0.45f * puddles.uniform());
+				p.angle = 3.14159265f * puddles.uniform();
+				// The wet part reaches at most 0.97 of the larger half size from the centre; it stays clear of the walls
+				float room = 0.5f * cellSize - 0.5f * wallThickness - 0.97f * std::max(p.halfSize.x, p.halfSize.y);
+				glm::vec2 offset = room * (2.0f * glm::vec2(puddles.uniform(), puddles.uniform()) - 1.0f);
+				p.centre = (glm::vec2(x, z) + 0.5f) * cellSize + offset;
+				layout.puddles.push_back(p);
+			}
+		}
+	}
+
 	// 4. Ceiling panels: one in every cell, or in every second cell of a large room
 	Rng lights(Hash(seed, coord.x, coord.z, Purpose::Lights));
 	for (const CellRect &r : rooms) {
@@ -327,6 +350,20 @@ std::vector<Rect> ChunkWalls(const ChunkLayout &layout) {
 		rects.push_back({ centre - glm::vec2(pillarSize / 2.0f), centre + glm::vec2(pillarSize / 2.0f) });
 	}
 	return rects;
+}
+
+glm::vec2 PuddleLocal(const Puddle &puddle, glm::vec2 point) {
+	glm::vec2 d = point - puddle.centre;
+	float c = std::cos(puddle.angle), s = std::sin(puddle.angle);
+	return glm::vec2(c * d.x + s * d.y, -s * d.x + c * d.y) / puddle.halfSize;
+}
+
+float PuddleWetness(glm::vec2 local) {
+	float r = glm::length(local);
+	if (r < 1e-4f) return 1.0f;
+	float a = std::atan2(local.y, local.x);
+	float edge = 0.78f + 0.09f * std::sin(3.0f * a + 1.3f) + 0.06f * std::sin(5.0f * a + 0.4f) + 0.04f * std::sin(8.0f * a + 2.1f);
+	return glm::clamp((edge - r) * 6.0f, 0.0f, 1.0f);
 }
 
 // PCG hash (Jarzynski and Olano 2020): 32 random bits from 32 bits. Small and fast, which is all a flicker needs.

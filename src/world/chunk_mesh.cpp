@@ -9,7 +9,7 @@ static const float materialRepeat[materialCount] = {
 	1.0f,     // PanelDiffuser: stretched over each panel instead
 	2.5f,     // Concrete
 	1.25f,    // PoolTiles: 8 x 8 tiles of 15.6 cm
-	2.5f,     // Mirror, Puddle, Water, Glass and Stem: plain colours, or (Puddle) coordinates of their own
+	2.5f,     // Mirror, WetCarpet, Water, Glass and Stem: plain colours, or (WetCarpet) coordinates of their own
 	2.5f,
 	2.5f,
 	2.5f,
@@ -92,8 +92,33 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 	const float s = cellSize, t = wallThickness / 2.0f, h = ceilingHeight;
 	ZoneLook look = LookOf(layout.zone);
 
-	// Floor: one quad under the whole chunk; the walls stand on it
-	AddFace(mesh, glm::vec3(0.0f), glm::vec3(chunkSize, 0.0f, chunkSize), PlusY, look.floor);
+	// Floor: one quad for each run of plain floor along a row of cells; the walls stand on it.
+	// A cell with a puddle has a quad of its own, whose texture coordinates are the puddle's own coordinates,
+	// from which shaders/gbuffer.frag works out how wet each point is (the carpet's coordinates come from the position).
+	int puddleAt[chunkCells][chunkCells];
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n; ++x) puddleAt[z][x] = -1;
+	}
+	for (size_t i = 0; i < layout.puddles.size(); ++i) puddleAt[layout.puddles[i].cell.y][layout.puddles[i].cell.x] = (int)i;
+	for (int z = 0; z < n; ++z) {
+		for (int x = 0; x < n;) {
+			if (puddleAt[z][x] >= 0) {
+				const Puddle &puddle = layout.puddles[puddleAt[z][x]];
+				uint32_t first = (uint32_t)mesh.vertices.size();
+				AddFace(mesh, glm::vec3(x * s, 0.0f, z * s), glm::vec3((x + 1) * s, 0.0f, (z + 1) * s), PlusY, WetCarpet);
+				for (uint32_t i = first; i < first + 4; ++i) {
+					WorldVertex &v = mesh.vertices[i];
+					v.uv = PuddleLocal(puddle, glm::vec2(v.position.x, v.position.z));
+				}
+				++x;
+				continue;
+			}
+			int end = x;
+			while (end < n && puddleAt[z][end] < 0) ++end;
+			AddFace(mesh, glm::vec3(x * s, 0.0f, z * s), glm::vec3(end * s, 0.0f, (z + 1) * s), PlusY, look.floor);
+			x = end;
+		}
+	}
 
 	// Ceiling: every cell is cut into the same 3 x 3 pieces, the middle one being the panel's place.
 	// As all cells are cut alike, neighbouring pieces always share their corners, so no cracks can open between them.
