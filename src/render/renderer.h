@@ -19,8 +19,9 @@
 class World;
 
 // The debug views (key 6): the final picture, or one of the things it is made of. shaders/debug.frag numbers
-// them the same way.
-enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Specular, Map, count };
+// them the same way, up to Specular. Gi (the bounced light alone) and Probes (the final picture with the light
+// probes as balls) are tone mapped like the final picture.
+enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Specular, Gi, Probes, Map, count };
 const char *ViewName(View view);    // as --view takes it: "final", "albedo", ...
 
 // What to draw, besides the maze itself
@@ -110,6 +111,9 @@ private:
 	// The water over the pools near the camera, made again each frame from the ray tracer's snapshot
 	GLuint waterVertexArray_ = 0, waterBuffer_ = 0;
 	std::vector<WorldVertex> water_;
+	// The ball that shows a light probe in the probes view
+	GLuint ballVertexArray_ = 0, ballBuffers_[2] = {};
+	GLsizei ballIndices_ = 0;
 
 	struct {
 		GLuint id = 0;
@@ -119,7 +123,7 @@ private:
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;
 		GLint flashlightLight, flashlightPosition, flashlightDirection, flashlightViewProjection;
-		GLint occlusionOn, giOn, probeCorner, probeSlotOffset;
+		GLint occlusionOn, giOn, giOnly, probeCorner, probeSlotOffset;
 	} lightingProgram_;
 	struct {
 		GLuint id = 0;
@@ -129,6 +133,10 @@ private:
 		GLuint id = 0;
 		GLint viewProjection, chunkOffset, cameraPosition, layerScale, specularDrawn;
 	} transparentProgram_;
+	struct {
+		GLuint id = 0;
+		GLint viewProjection, probeCorner, probeSlotOffset;
+	} probesProgram_;
 	struct {
 		GLuint id = 0;
 		GLint bloomStrength;

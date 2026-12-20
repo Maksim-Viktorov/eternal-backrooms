@@ -43,8 +43,8 @@
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
-//                       the shadow maps, the specular layer, the map (the maze from above, chunks coloured by zone),
-//                       and back to the final picture
+//                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
+//                       the map (the maze from above, chunks coloured by zone), and back to the final picture
 //   Esc                 quit
 //
 // Developer options

@@ -25,6 +25,7 @@ uniform vec3 bounceLight;              // irradiance from light bouncing between
 // each probe of a grid of 32 x 32 cells that wraps around the atlas
 uniform sampler2D probeAtlas;
 uniform bool giOn;                     // whether the bounced light comes from the probes, or from the light grid
+uniform bool giOnly;                   // the debug view of the bounced light alone
 uniform ivec2 probeCorner;             // the cell in the probes' grid's corner
 uniform ivec2 probeSlotOffset;         // where cell (0, 0) sits in the wrapped grid
 
@@ -367,7 +368,12 @@ void main() {
 	float toCamera = distance(position, cameraPosition);
 	vec3 bounced;
 	if (!giOn || !ProbeIrradiance(position, N, bounced)) bounced = bounceLight * BounceShare(position);
-	colour += albedo / PI * bounced * Occlusion(toCamera);
+	vec3 indirect = albedo / PI * bounced * Occlusion(toCamera);
+	if (giOnly) {
+		hdrColour = vec4(indirect, 1.0);    // without the haze too, to see the bounced light far away
+		return;
+	}
+	colour += indirect;
 	colour += texture(gEmission, screenUV).rgb;
 
 	// Haze that thickens with distance squared: clear nearby, 18% at 20 m, 55% at 40 m, 96% at 80 m,

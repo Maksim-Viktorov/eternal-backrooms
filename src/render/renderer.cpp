@@ -5,6 +5,7 @@
 #include <world/props.h>
 #include <world/world.h>
 
+#include <cmath>
 #include <cstddef>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -49,7 +50,7 @@ static void SetWorldVertexLayout() {
 }
 
 const char *ViewName(View view) {
-	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "map" };
+	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "gi", "probes", "map" };
 	return names[(int)view];
 }
 
@@ -104,10 +105,17 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	lightingProgram_.flashlightViewProjection = glGetUniformLocation(lightingProgram_.id, "flashlightViewProjection");
 	lightingProgram_.occlusionOn = glGetUniformLocation(lightingProgram_.id, "occlusionOn");
 	lightingProgram_.giOn = glGetUniformLocation(lightingProgram_.id, "giOn");
+	lightingProgram_.giOnly = glGetUniformLocation(lightingProgram_.id, "giOnly");
 	lightingProgram_.probeCorner = glGetUniformLocation(lightingProgram_.id, "probeCorner");
 	lightingProgram_.probeSlotOffset = glGetUniformLocation(lightingProgram_.id, "probeSlotOffset");
 	SetSamplers(lightingProgram_.id,
 		{ "gAlbedo", "gNormal", "gEmission", "gDepth", "lightGrid", "flashlightShadow", "panelShadows", "occlusion", "probeAtlas" });
+
+	probesProgram_.id = LoadProgram("probes.vert", "probes.frag");
+	probesProgram_.viewProjection = glGetUniformLocation(probesProgram_.id, "viewProjection");
+	probesProgram_.probeCorner = glGetUniformLocation(probesProgram_.id, "probeCorner");
+	probesProgram_.probeSlotOffset = glGetUniformLocation(probesProgram_.id, "probeSlotOffset");
+	SetSamplers(probesProgram_.id, { "probeAtlas" });
 
 	toneMapProgram_.id = LoadProgram("fullscreen.vert", "tonemap.frag");
 	toneMapProgram_.bloomStrength = glGetUniformLocation(toneMapProgram_.id, "bloomStrength");
@@ -168,6 +176,35 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	glGenBuffers(1, &waterBuffer_);
 	glBindBuffer(GL_ARRAY_BUFFER, waterBuffer_);
 	SetWorldVertexLayout();
+
+	// The probes view's ball: a unit sphere of 8 rings of 16 quads, counter-clockwise seen from outside; each point is
+	// also its normal
+	std::vector<glm::vec3> ball;
+	std::vector<uint32_t> ballIndices;
+	const int rings = 8, segments = 16;
+	for (int r = 0; r <= rings; ++r) {
+		const float theta = 3.14159265f * r / rings;
+		for (int s = 0; s <= segments; ++s) {
+			const float phi = 2.0f * 3.14159265f * s / segments;
+			ball.push_back(glm::vec3(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi)));
+		}
+	}
+	for (int r = 0; r < rings; ++r) {
+		for (int s = 0; s < segments; ++s) {
+			const uint32_t a = r * (segments + 1) + s, b = a + segments + 1;    // b is below a
+			ballIndices.insert(ballIndices.end(), { a, a + 1, b, a + 1, b + 1, b });
+		}
+	}
+	glGenVertexArrays(1, &ballVertexArray_);
+	glBindVertexArray(ballVertexArray_);
+	glGenBuffers(2, ballBuffers_);
+	glBindBuffer(GL_ARRAY_BUFFER, ballBuffers_[0]);
+	glBufferData(GL_ARRAY_BUFFER, ball.size() * sizeof(glm::vec3), ball.data(), GL_STATIC_DRAW);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), (void *)0);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ballBuffers_[1]);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, ballIndices.size() * sizeof(uint32_t), ballIndices.data(), GL_STATIC_DRAW);
+	ballIndices_ = (GLsizei)ballIndices.size();
 	glBindVertexArray(0);
 	glUseProgram(0);
 
@@ -186,6 +223,8 @@ Renderer::~Renderer() {
 	glDeleteBuffers(2, lilyBuffers_);
 	glDeleteVertexArrays(1, &waterVertexArray_);
 	glDeleteBuffers(1, &waterBuffer_);
+	glDeleteVertexArrays(1, &ballVertexArray_);
+	glDeleteBuffers(2, ballBuffers_);
 	glDeleteSamplers(1, &rawDepthSampler_);
 	glDeleteTextures(1, &materials_);
 	glDeleteTextures(1, &probeAtlas_);
@@ -193,6 +232,7 @@ Renderer::~Renderer() {
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(specularBlendProgram_.id);
 	glDeleteProgram(transparentProgram_.id);
+	glDeleteProgram(probesProgram_.id);
 	glDeleteProgram(toneMapProgram_.id);
 	glDeleteProgram(fxaaProgram_.id);
 	glDeleteProgram(mapProgram_.id);
@@ -307,8 +347,10 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		}
 	}
 
-	// The specular layer is traced on the CPU's worker threads while the GPU draws the G-buffer and lights it
-	if (settings.rayTracing) specular_.begin(width, height);
+	// The specular layer is traced on the CPU's worker threads while the GPU draws the G-buffer and lights it; the view
+	// of the bounced light alone has none
+	const bool giOnly = settings.view == View::Gi;
+	if (settings.rayTracing && !giOnly) specular_.begin(width, height);
 
 	// 1. The G-buffer
 	timers_.begin(GpuTimers::GBuffer);
@@ -372,6 +414,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	const glm::ivec2 probeCorner = glm::ivec2(probes_.corner() - scene.originCell);
 	const glm::ivec2 probeSlotOffset((int)(scene.originCell.x & (ProbeField::size - 1)), (int)(scene.originCell.y & (ProbeField::size - 1)));
 	glUniform1i(lightingProgram_.giOn, settings.gi ? 1 : 0);
+	glUniform1i(lightingProgram_.giOnly, giOnly ? 1 : 0);
 	glUniform2iv(lightingProgram_.probeCorner, 1, &probeCorner[0]);
 	glUniform2iv(lightingProgram_.probeSlotOffset, 1, &probeSlotOffset[0]);
 	BindTexture(8, GL_TEXTURE_2D, probeAtlas_);
@@ -380,7 +423,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 
 	// The specular layer over the mirrors and wet floors, once the CPU has finished it
 	timers_.begin(GpuTimers::Specular);
-	const bool specularDrawn = settings.rayTracing && specular_.finish();
+	const bool specularDrawn = settings.rayTracing && !giOnly && specular_.finish();
 	if (specularDrawn) {
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -407,7 +450,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 			for (const glm::vec2 &c : corners) water_.push_back({ glm::vec3(c.x, waterLevel, c.y), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec2(0.0f), (float)Water });
 		}
 	}
-	if (!water_.empty() || !scene.props.empty()) {
+	if (!giOnly && (!water_.empty() || !scene.props.empty())) {
 		glBindFramebuffer(GL_FRAMEBUFFER, transparentBuffer_);
 		glEnable(GL_DEPTH_TEST);
 		glDepthMask(GL_FALSE);
@@ -437,6 +480,22 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glDepthMask(GL_TRUE);
 		glDisable(GL_DEPTH_TEST);
 		glDisable(GL_BLEND);
+	}
+
+	// The probes view: each light probe traced so far as a little ball where it floats, behind what the G-buffer holds
+	// in front of it, showing the light its map holds for each direction
+	if (settings.view == View::Probes && settings.gi) {
+		glBindFramebuffer(GL_FRAMEBUFFER, transparentBuffer_);
+		glEnable(GL_DEPTH_TEST);
+		glUseProgram(probesProgram_.id);
+		glUniformMatrix4fv(probesProgram_.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
+		glUniform2iv(probesProgram_.probeCorner, 1, &probeCorner[0]);
+		glUniform2iv(probesProgram_.probeSlotOffset, 1, &probeSlotOffset[0]);
+		BindTexture(0, GL_TEXTURE_2D, probeAtlas_);
+		glBindVertexArray(ballVertexArray_);
+		glDrawElementsInstanced(GL_TRIANGLES, ballIndices_, GL_UNSIGNED_INT, (void *)0, ProbeField::count);
+		glBindVertexArray(emptyVertexArray_);
+		glDisable(GL_DEPTH_TEST);
 	}
 	timers_.end();
 
@@ -472,8 +531,8 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	timers_.end();
 	timers_.endFrame();
 
-	// 7. A debug view, over the picture
-	if (settings.view != View::Final) {
+	// 7. A debug view, over the picture (the bounced light and the probes have been drawn as the picture)
+	if (settings.view != View::Final && settings.view != View::Gi && settings.view != View::Probes) {
 		glUseProgram(debugProgram_.id);
 		glUniform1i(debugProgram_.view, (GLint)settings.view);
 		glUniformMatrix4fv(debugProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
