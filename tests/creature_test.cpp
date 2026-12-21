@@ -6,12 +6,14 @@
 #include <anim/model.h>
 #include <creatures/director.h>
 #include <creatures/monster.h>
+#include <creatures/moths.h>
 #include <creatures/plants.h>
 #include <world/chunk.h>
 #include <world/hash.h>
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <random>
@@ -444,6 +446,55 @@ static void TestWatcherBloom() {
 	CHECK(fastest <= WatcherBloom::turnRate * 1.01f);
 }
 
+// Moths round the lights near the spawn: over a minute every swarm stays round its light, no moth more than 0.8 m from
+// the middle of its swarm's flight (found from a first run, as the moths are the same every run); that middle is just
+// under the panel; no moth goes into the ceiling; and they keep flying, on average at least at their least speed and
+// never faster than their most
+static void TestMoths(const Maze &maze) {
+	const glm::vec3 eye(20.0f, 1.6f, 20.0f);
+	const float dt = 1.0f / 60.0f;
+	const int frames = 3600;
+	auto run = [&](const std::function<void(const std::vector<Moths::Instance> &before, const std::vector<Moths::Instance> &now)> &visit) {
+		Moths moths(Mix64(1));
+		moths.update(maze, eye, dt);
+		for (int frame = 1; frame <= frames; ++frame) {
+			const std::vector<Moths::Instance> before = moths.instances();
+			moths.update(maze, eye, dt);
+			visit(before, moths.instances());
+		}
+	};
+	std::vector<glm::vec3> middles;
+	bool steady = true;
+	run([&](const std::vector<Moths::Instance> &before, const std::vector<Moths::Instance> &now) {
+		if (now.size() != before.size() || now.size() % Moths::perSwarm != 0) steady = false;
+		middles.resize(now.size() / Moths::perSwarm, glm::vec3(0.0f));
+		for (size_t k = 0; k < now.size(); ++k) middles[k / Moths::perSwarm] += glm::vec3(now[k].place) / (float)(frames * Moths::perSwarm);
+	});
+	float widest = 0.0f, highest = 0.0f, lowest = ceilingHeight, fastest = 0.0f, travelled = 0.0f;
+	run([&](const std::vector<Moths::Instance> &before, const std::vector<Moths::Instance> &now) {
+		for (size_t k = 0; k < now.size() && k < before.size(); ++k) {
+			const glm::vec3 p(now[k].place);
+			widest = std::max(widest, glm::length(p - middles[k / Moths::perSwarm]));
+			highest = std::max(highest, p.y);
+			const float step = glm::length(p - glm::vec3(before[k].place));
+			fastest = std::max(fastest, step / dt);
+			travelled += step;
+			if (!std::isfinite(p.x + p.y + p.z)) steady = false;
+		}
+	});
+	for (const glm::vec3 &m : middles) lowest = std::min(lowest, m.y);
+	const float average = travelled / (frames * dt * middles.size() * Moths::perSwarm);
+	std::cout << "Moths: " << middles.size() * Moths::perSwarm << " in " << middles.size() << " swarms; over a minute, none more than "
+	          << widest << " m from the middle of its swarm's flight, the lowest middle at " << lowest << " m; the highest moth at "
+	          << highest << " m (the ceiling at " << ceilingHeight << "); flying " << average << " m/s on average, at most "
+	          << fastest << std::endl;
+	CHECK(!middles.empty() && steady);
+	CHECK(widest < 0.8f);
+	CHECK(lowest > ceilingHeight - 0.6f);
+	CHECK(highest < ceilingHeight - 0.02f);
+	CHECK(average >= Moths::minSpeed && fastest <= Moths::maxSpeed + 1e-3f);
+}
+
 int main() {
 	SkinnedModel model;
 	std::string error;
@@ -464,6 +515,7 @@ int main() {
 	TestDirector(model, maze);
 	TestTendril();
 	TestWatcherBloom();
+	TestMoths(maze);
 
 	if (failures > 0) {
 		std::cerr << failures << " check(s) failed" << std::endl;

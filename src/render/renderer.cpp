@@ -147,6 +147,15 @@ Renderer::Renderer(const SkinnedModel &monster)
 	}
 	SetSamplers(skinnedProgram_.id, { "materials", "lightGrid" });
 
+	// The moths, all at once (instancing), into the G-buffer
+	mothProgram_.id = LoadProgram("instanced.vert", "gbuffer.frag");
+	mothProgram_.viewProjection = glGetUniformLocation(mothProgram_.id, "viewProjection");
+	mothProgram_.model = mothProgram_.joints = -1;
+	mothProgram_.meshMaterial = glGetUniformLocation(mothProgram_.id, "meshMaterial");
+	mothProgram_.gridCorner = glGetUniformLocation(mothProgram_.id, "gridCorner");
+	mothProgram_.panelLight = glGetUniformLocation(mothProgram_.id, "panelLight");
+	SetSamplers(mothProgram_.id, { "materials", "lightGrid" });
+
 	specularBlendProgram_.id = LoadProgram("fullscreen.vert", "specular_blend.frag");
 	specularBlendProgram_.inverseViewProjection = glGetUniformLocation(specularBlendProgram_.id, "inverseViewProjection");
 	specularBlendProgram_.cameraPosition = glGetUniformLocation(specularBlendProgram_.id, "cameraPosition");
@@ -285,6 +294,37 @@ Renderer::Renderer(const SkinnedModel &monster)
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
 	addSkinnedMesh(monster.vertices, monster.indices);    // monsterMesh
+
+	// The moth's mesh, and a buffer for the moths of each frame, one instance each: attributes 4 and 5 step once per
+	// moth rather than once per vertex (glVertexAttribDivisor)
+	std::vector<Moths::Vertex> mothVertices;
+	std::vector<uint32_t> mothIndices;
+	Moths::MakeMesh(mothVertices, mothIndices);
+	glGenVertexArrays(1, &mothVertexArray_);
+	glBindVertexArray(mothVertexArray_);
+	glGenBuffers(3, mothBuffers_);
+	glBindBuffer(GL_ARRAY_BUFFER, mothBuffers_[0]);
+	glBufferData(GL_ARRAY_BUFFER, mothVertices.size() * sizeof(Moths::Vertex), mothVertices.data(), GL_STATIC_DRAW);
+	const GLsizei mothStride = sizeof(Moths::Vertex), instanceStride = sizeof(Moths::Instance);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, mothStride, (void *)offsetof(Moths::Vertex, position));
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, mothStride, (void *)offsetof(Moths::Vertex, normal));
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, mothStride, (void *)offsetof(Moths::Vertex, uv));
+	glEnableVertexAttribArray(3);
+	glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, mothStride, (void *)offsetof(Moths::Vertex, wing));
+	glBindBuffer(GL_ARRAY_BUFFER, mothBuffers_[2]);
+	glEnableVertexAttribArray(4);
+	glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, instanceStride, (void *)offsetof(Moths::Instance, place));
+	glVertexAttribDivisor(4, 1);
+	glEnableVertexAttribArray(5);
+	glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, instanceStride, (void *)offsetof(Moths::Instance, heading));
+	glVertexAttribDivisor(5, 1);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mothBuffers_[1]);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, mothIndices.size() * sizeof(uint32_t), mothIndices.data(), GL_STATIC_DRAW);
+	glBindVertexArray(0);
+	mothIndices_ = (GLsizei)mothIndices.size();
 }
 
 int Renderer::addSkinnedMesh(const std::vector<SkinnedVertex> &vertices, const std::vector<uint32_t> &indices) {
@@ -348,6 +388,9 @@ Renderer::~Renderer() {
 	glDeleteProgram(gBufferProgram_.id);
 	glDeleteProgram(skinnedProgram_.id);
 	glDeleteProgram(skinnedShadowProgram_.id);
+	glDeleteProgram(mothProgram_.id);
+	glDeleteVertexArrays(1, &mothVertexArray_);
+	glDeleteBuffers(3, mothBuffers_);
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(specularBlendProgram_.id);
 	glDeleteProgram(transparentProgram_.id);
@@ -507,6 +550,19 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glUniform2iv(skinnedProgram_.gridCorner, 1, &gridCorner[0]);
 		glUniform3fv(skinnedProgram_.panelLight, 1, &panelLight[0]);
 		drawSkinned(skinned, skinnedProgram_, viewProjection);
+	}
+	// The moths, in one draw
+	if (!life.moths.empty()) {
+		glUseProgram(mothProgram_.id);
+		glUniformMatrix4fv(mothProgram_.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
+		glUniform1f(mothProgram_.meshMaterial, (float)Painted);
+		glUniform2iv(mothProgram_.gridCorner, 1, &gridCorner[0]);
+		glUniform3fv(mothProgram_.panelLight, 1, &panelLight[0]);
+		glBindBuffer(GL_ARRAY_BUFFER, mothBuffers_[2]);
+		glBufferData(GL_ARRAY_BUFFER, life.moths.size() * sizeof(Moths::Instance), life.moths.data(), GL_STREAM_DRAW);
+		glBindVertexArray(mothVertexArray_);
+		glDrawElementsInstanced(GL_TRIANGLES, mothIndices_, GL_UNSIGNED_INT, (void *)0, (GLsizei)life.moths.size());
+		glBindVertexArray(0);
 	}
 	glDisable(GL_FRAMEBUFFER_SRGB);
 	timers_.end();

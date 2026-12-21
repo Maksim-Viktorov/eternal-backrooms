@@ -12,6 +12,7 @@
 #include <app/player.h>
 #include <creatures/director.h>
 #include <creatures/monster.h>
+#include <creatures/moths.h>
 #include <creatures/plants.h>
 #include <world/hash.h>
 #include <world/world.h>
@@ -137,6 +138,7 @@ static const Pose poses[] = {
 	{ "pillars", -33.75f, 8.75f, 90.0f, -10.0f },  // in the Pillar Hall next to the spawn chunk, in chunk (-1, 0)
 	{ "props",   36.25f, 2.0f,  160.0f, -12.0f },  // cardboard boxes and a vending machine in chunk (0, 0)
 	{ "plants",  56.25f, -231.25f, -122.0f, 8.0f },   // a watcher bloom and tendrils in the Overgrowth, in chunk (1, -6)
+	{ "moths",    6.3f,  3.2f,    0.0f, 20.0f },   // under a swarm of moths round a panel of the showcase room
 	{ "hollow",   7.5f,  2.8f, -102.0f, -4.0f, true, 2.5f, 4.3f, -90.0f },    // the Hollow in the showcase room, its back
 	                                                                            // to the player, facing the west wall's
 	                                                                            // mirror, with its reflection beside it
@@ -386,8 +388,9 @@ int main(int argc, char **argv)
 	Director::Phase lastPhase = Director::Phase::Quiet;
 	std::mt19937_64 wakeRandom(seed);    // where the player wakes after being caught
 
-	// The living plants, and their meshes, which the renderer holds
+	// The living plants, and their meshes, which the renderer holds; and the moths round the lights
 	Plants plants;
+	Moths moths(seed);
 	const PlantMesh tendrilMesh = Tendril::MakeMesh(), bloomBody = WatcherBloom::MakeBody(), bloomEye = WatcherBloom::MakeEye();
 	const int tendrilMeshNumber = renderer->addSkinnedMesh(tendrilMesh.vertices, tendrilMesh.indices);
 	const int bloomBodyNumber = renderer->addSkinnedMesh(bloomBody.vertices, bloomBody.indices);
@@ -592,6 +595,8 @@ int main(int argc, char **argv)
 				life.skinned.push_back(SkinnedInstance{ bloomEyeNumber, p.model, p.skinning, Glowing });
 			}
 		}
+		moths.update(maze, player.position, deltaTime);
+		life.moths = moths.instances();
 		life.eaterPosition = director.eaterPosition();
 		life.eaterReach = director.eaterReach();
 		renderSettings.brightness = director.brightness();

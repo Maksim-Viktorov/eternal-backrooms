@@ -2,6 +2,7 @@
 
 #include <anim/model.h>
 #include <app/camera.h>
+#include <creatures/moths.h>
 #include <render/ambient_occlusion.h>
 #include <render/auto_exposure.h>
 #include <render/bloom.h>
@@ -48,6 +49,7 @@ struct SkinnedInstance {
 // What lives in the maze this frame, as the renderer draws it (src/creatures/)
 struct Life {
 	std::vector<SkinnedInstance> skinned;
+	std::vector<Moths::Instance> moths;    // drawn all at once (shaders/instanced.vert)
 	glm::vec3 eaterPosition = glm::vec3(0.0f);    // the panels within eaterReach metres of here fail (render/light_grid.h)
 	float eaterReach = 0.0f;
 };
@@ -158,6 +160,9 @@ private:
 	} gBufferProgram_;
 	SkinnedProgram skinnedProgram_;          // into the G-buffer
 	SkinnedProgram skinnedShadowProgram_;    // into the flashlight's shadow map
+	SkinnedProgram mothProgram_;             // the moths, from shaders/instanced.vert, into the G-buffer
+	GLuint mothVertexArray_ = 0, mothBuffers_[3] = {};    // the mesh's vertices and indices, and the moths this frame
+	GLsizei mothIndices_ = 0;
 	struct {
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;
