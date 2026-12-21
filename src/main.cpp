@@ -520,6 +520,8 @@ int main(int argc, char **argv)
 			world->setSeed(newSeed);
 			MoveToCellMiddle(player, newSeed, world->origin());
 			director.startOver(monster);
+			plants = Plants();         // the new maze's plants and moths start afresh,
+			moths = Moths(newSeed);    // the moths chosen by the new seed
 			std::cout << "A new maze, from seed " << newSeed << std::endl;
 		}
 
