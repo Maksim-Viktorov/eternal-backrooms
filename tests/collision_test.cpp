@@ -1,10 +1,13 @@
 // Tests for the player's movement and its collision with walls (src/app/player.cpp).
 // ctest runs this program: it prints every failed check and exits with 1 if any failed.
 
+#include <app/camera_path.h>
 #include <app/player.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <vector>
 
 static int failures = 0;
 
@@ -185,7 +188,39 @@ static void TestNoclip() {
 	CHECK(player.position.x > 0.06f + playerRadius - 1e-3f);
 }
 
+// The camera path's spline: it passes through every point it is given; along a straight line it is that line, with its
+// length; a step of 10 cm along it moves 10 cm; and round a corner of a corridor it stays within 0.25 m of the corridor's
+// middle line, so the camera keeps clear of the walls
+static float DistanceToSegment(glm::vec3 p, glm::vec3 a, glm::vec3 b) {
+	const float t = glm::clamp(glm::dot(p - a, b - a) / glm::dot(b - a, b - a), 0.0f, 1.0f);
+	return glm::length(p - (a + t * (b - a)));
+}
+
+static void TestCameraPath() {
+	const std::vector<glm::vec3> points = { glm::vec3(0.0f), glm::vec3(2.5f, 0.0f, 0.0f), glm::vec3(5.0f, 0.0f, 0.0f), glm::vec3(5.0f, 0.0f, 2.5f), glm::vec3(5.0f, 0.0f, 5.0f) };
+	for (size_t i = 1; i + 2 < points.size(); ++i) {
+		CHECK(glm::length(CatmullRom(points[i - 1], points[i], points[i + 1], points[i + 2], 0.0f) - points[i]) < 1e-5f);
+		CHECK(glm::length(CatmullRom(points[i - 1], points[i], points[i + 1], points[i + 2], 1.0f) - points[i + 1]) < 1e-5f);
+	}
+	const CameraPath straight({ glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(4.0f, 0.0f, 0.0f) });
+	CHECK(std::abs(straight.length() - 4.0f) < 1e-4f);
+	CHECK(glm::length(straight.at(1.3f) - glm::vec3(1.3f, 0.0f, 0.0f)) < 1e-4f);
+	const CameraPath corner(points);
+	float worstStep = 0.0f, farthest = 0.0f;
+	for (float d = 0.0f; d + 0.1f <= corner.length(); d += 0.1f) {
+		worstStep = std::max(worstStep, std::abs(glm::length(corner.at(d + 0.1f) - corner.at(d)) - 0.1f));
+		const glm::vec3 p = corner.at(d);
+		farthest = std::max(farthest, std::min(DistanceToSegment(p, points[0], points[2]), DistanceToSegment(p, points[2], points[4])));
+	}
+	CHECK(worstStep < 0.002f);
+	CHECK(farthest < 0.25f);
+	CHECK(glm::length(corner.lookAt(corner.length(), 2.5f) - glm::vec3(0.0f, 0.0f, 1.0f)) < 1e-3f);
+	std::cout << "Camera path: " << corner.length() << " m round a corner of two 5 m corridors, within " << farthest
+	          << " m of their middle lines; steps of 10 cm right within " << worstStep * 1000.0f << " mm" << std::endl;
+}
+
 int main() {
+	TestCameraPath();
 	TestDiagonalIntoCorner();
 	TestSlideAlongWall();
 	TestSlideOverSeam();

@@ -10,6 +10,7 @@
 #include <render/renderer.h>
 #include <anim/model.h>
 #include <app/camera.h>
+#include <app/camera_path.h>
 #include <audio/audio.h>
 #include <audio/soundscape.h>
 #include <app/player.h>
@@ -53,6 +54,7 @@
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
 //   H                   send the Hollow now (after its omen)
+//   C                   the camera path: glide along the maze to a far cell, or stop
 //   P                   pause time: the Hollow, the plants, the moths and the panels stand still
 //   M                   sound off / on
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
@@ -137,6 +139,7 @@ static const char *helpText =
 	"T: teleport 1,000,000 m east\n"
 	"G: a new maze\n"
 	"H: send the Hollow now\n"
+	"C: camera path\n"
 	"P: pause time\n"
 	"M: sound off, on\n"
 	"1: ambient occlusion: off, SSAO, GTAO\n"
@@ -154,8 +157,8 @@ static const char *helpText =
 
 // Time stands still (key P): the Hollow, the plants, the moths and the panels stop, while the player can still move
 static bool paused = false;
-// More keys for the main loop: send the Hollow (H), save a screenshot (F12)
-static bool callHollowPressed = false, screenshotPressed = false;
+// More keys for the main loop: send the Hollow (H), start or stop the camera path (C), save a screenshot (F12)
+static bool callHollowPressed = false, cameraPathPressed = false, screenshotPressed = false;
 
 // What the renderer draws besides the maze: the flashlight (key F), ambient occlusion (key 1), bloom (key 2), and
 // which debug view (key 6)
@@ -224,6 +227,39 @@ static void MoveToCellMiddle(Player &p, uint64_t seed, ChunkCoord origin) {
 	p.position.x = (cell.x + 0.5f) * cellSize;
 	p.position.z = (cell.y + 0.5f) * cellSize;
 	p.velocity = glm::vec3(0.0f);
+}
+
+// A camera path through the maze, at eye height: from `from` through the cells of the route that A* finds to each
+// waypoint in turn (all in metres from the origin). A straight stretch keeps every third cell's middle, besides the cells
+// where the route turns, so that the spline (app/camera_path.h) turns where the route does, and runs straight between.
+static CameraPath PathThroughMaze(const Maze &maze, glm::vec3 from, const std::vector<glm::vec2> &waypoints)
+{
+	std::vector<glm::ivec2> cells(1, Maze::CellOf(glm::vec2(from.x, from.z)));
+	for (glm::vec2 waypoint : waypoints)
+	{
+		std::vector<glm::ivec2> leg = maze.findPath(cells.back(), Maze::CellOf(waypoint), 5000);
+		if (leg.size() < 2) continue;
+		cells.insert(cells.end(), leg.begin() + 1, leg.end());
+	}
+	std::vector<glm::vec3> points(1, glm::vec3(from.x, eyeHeight, from.z));
+	for (size_t i = 1; i < cells.size(); ++i)
+	{
+		const bool last = i + 1 == cells.size();
+		const bool turn = !last && cells[i] - cells[i - 1] != cells[i + 1] - cells[i];
+		if (!last && !turn && i % 3 != 0) continue;
+		const glm::vec2 middle = Maze::Middle(cells[i]);
+		points.push_back(glm::vec3(middle.x, eyeHeight, middle.y));
+	}
+	return CameraPath(points);
+}
+
+// A camera path from `from` to the farthest cell that can be walked to within 40 steps
+static CameraPath PathToFarCell(const Maze &maze, glm::vec3 from)
+{
+	std::vector<std::pair<glm::ivec2, int>> cells;
+	maze.reach(Maze::CellOf(glm::vec2(from.x, from.z)), 40, cells);    // nearest first
+	if (cells.size() < 2) return CameraPath();
+	return PathThroughMaze(maze, from, std::vector<glm::vec2>(1, Maze::Middle(cells.back().first)));
 }
 
 // Save the picture in the frame buffer that is bound now as a PNG file.
@@ -511,6 +547,13 @@ int main(int argc, char **argv)
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	}
 
+	// The camera path, when one is playing: how far along it the camera is, how fast it goes, and how far the origin
+	// has moved since it was made (the path's points stay where they were made)
+	CameraPath cameraPath;
+	bool onPath = false;
+	float pathDistance = 0.0f, pathSpeed = 1.5f;
+	glm::vec2 pathShift(0.0f);
+
 	int framesDrawn = 0;
 	int exitCode = 0;
 	float shownFps = 0.0f, shownSoundLoad = 0.0f, shownProbeUpdates = 0.0f, shownProbeRays = 0.0f;    // as last measured for the title, for the stats
@@ -564,6 +607,7 @@ int main(int argc, char **argv)
 			glm::vec3 before = player.position;
 			MoveToCellMiddle(player, world->seed(), to);
 			director.startOver(monster);
+			onPath = false;
 			std::cout << "Teleported 1,000,000 m east, to chunk (" << to.x << ", " << to.z << "). In its chunk, the player moved from ("
 			          << before.x << ", " << before.z << ") m to the middle of the cell, (" << player.position.x << ", " << player.position.z << ") m" << std::endl;
 		}
@@ -577,6 +621,7 @@ int main(int argc, char **argv)
 			director.startOver(monster);
 			plants = Plants();         // the new maze's plants and moths start afresh,
 			moths = Moths(newSeed);    // the moths chosen by the new seed
+			onPath = false;
 			std::cout << "A new maze, from seed " << newSeed << std::endl;
 		}
 
@@ -592,11 +637,25 @@ int main(int argc, char **argv)
 			player.position -= glm::vec3(shift.x, 0.0f, shift.y);
 			monster.shift(shift);
 			director.shift(shift);
+			pathShift += shift;
 			++flight.bordersCrossed;
 		}
 
 		// Build, upload and free chunks around the player. A screenshot builds everything in sight at once.
 		world->update(screenshotFile != NULL);
+
+		// The camera path: C starts one to a far cell, or stops the one playing
+		if (cameraPathPressed)
+		{
+			cameraPathPressed = false;
+			onPath = !onPath;
+			if (onPath) cameraPath = PathToFarCell(maze, player.position);
+			onPath = onPath && !cameraPath.empty();
+			Caption(onPath ? "Camera path: a Catmull-Rom spline through the cells of an A* route" : "Camera path: off");
+			pathSpeed = 1.5f;
+			pathDistance = 0.0f;
+			pathShift = glm::vec2(0.0f);
+		}
 
 		// Look around: Left / Right turn at a steady speed, and the mouse turns by how far it moved
 		float turnKeys = (KeyDown(GLFW_KEY_RIGHT) ? 1.0f : 0.0f) - (KeyDown(GLFW_KEY_LEFT) ? 1.0f : 0.0f);
@@ -627,14 +686,35 @@ int main(int argc, char **argv)
 			camera.yaw = glm::radians(90.0f) + 0.6f * std::sin(0.2f * simulatedTime);
 			camera.pitch = 0.0f;
 		}
-		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
-		player.update(input, camera, deltaTime, nearbyWalls);
+		if (onPath)
+		{
+			// On the camera path, the camera glides along the spline and looks 2.5 m ahead along it, as smooth as the
+			// curve; the player goes with it
+			pathDistance += pathSpeed * deltaTime;
+			const glm::vec3 eye = cameraPath.at(pathDistance) - glm::vec3(pathShift.x, 0.0f, pathShift.y);
+			const glm::vec3 look = cameraPath.lookAt(pathDistance, 2.5f);
+			camera.yaw = std::atan2(look.x, -look.z);
+			camera.pitch = 0.0f;
+			camera.position = eye;
+			player.position = eye;
+			player.velocity = look * pathSpeed;
+			if (pathDistance >= cameraPath.length())
+			{
+				onPath = false;
+				Caption("Camera path: the end");
+			}
+		}
+		else
+		{
+			world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
+			player.update(input, camera, deltaTime, nearbyWalls);
+		}
 
 		// The Hollow hears the player's footsteps (none in noclip, which flies), and the director sends it and takes it away
 		if (monsterLoaded)
 		{
 			const float speed = glm::length(glm::vec2(player.velocity.x, player.velocity.z));
-			const Footsteps footsteps = player.noclip || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
+			const Footsteps footsteps = player.noclip || onPath || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
 			const glm::vec2 standing(player.position.x, player.position.z);
 			if (callHollowPressed)
 			{
@@ -709,7 +789,7 @@ int main(int argc, char **argv)
 			sound.eye = camera.position;
 			sound.forward = camera.forward();
 			sound.stepPhase = player.bobPhase;
-			sound.onFoot = !player.noclip;
+			sound.onFoot = !player.noclip && !onPath;
 			sound.running = glm::length(glm::vec2(player.velocity.x, player.velocity.z)) > 2.5f;
 			const LightGrid &grid = renderer->lightGrid();
 			sound.panels = grid.texels();
@@ -769,6 +849,7 @@ int main(int argc, char **argv)
 		}
 		if (showHelp) overlay->add(helpText, Overlay::Place::TopRight);
 		if (paused) overlay->add("Time paused (P)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
+		if (onPath) overlay->add("Camera path (C)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
 		overlay->draw(sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
@@ -960,6 +1041,7 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 		Caption("A new maze, from a new seed");
 	}
 	if (key == GLFW_KEY_H) callHollowPressed = true;
+	if (key == GLFW_KEY_C) cameraPathPressed = true;
 	if (key == GLFW_KEY_5)
 	{
 		renderSettings.shadows = !renderSettings.shadows;

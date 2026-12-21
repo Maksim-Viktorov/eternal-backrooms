@@ -34,6 +34,7 @@ add_executable(backrooms
 	src/anim/model.cpp
 	src/anim/pose.cpp
 	src/app/camera.cpp
+	src/app/camera_path.cpp
 	src/app/player.cpp
 	src/audio/audio.cpp
 	src/audio/soundscape.cpp
@@ -100,6 +101,7 @@ enable_testing()
 add_executable(collision_test
 	tests/collision_test.cpp
 	src/app/camera.cpp
+	src/app/camera_path.cpp
 	src/app/player.cpp
 	src/world/collision.cpp
 )
