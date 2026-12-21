@@ -48,6 +48,7 @@ add_executable(backrooms
 	src/render/gl_helpers.cpp
 	src/render/gpu_timers.cpp
 	src/render/light_grid.cpp
+	src/render/overlay.cpp
 	src/render/renderer.cpp
 	src/render/shader.cpp
 	src/render/shadows.cpp

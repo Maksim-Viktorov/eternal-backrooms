@@ -6,6 +6,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb/stb_image_write.h>
 
+#include <render/overlay.h>
 #include <render/renderer.h>
 #include <anim/model.h>
 #include <app/camera.h>
@@ -54,6 +55,8 @@
 //                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
 //                       the map (the maze from above, chunks coloured by zone), the creatures' skeletons over the
 //                       final picture, and back to the final picture
+//   0                   the stats: frame rate, GPU time per pass, the ray tracer, where you are, the Hollow
+//   F1                  help: every key
 //   Esc                 quit
 //
 // Developer options
@@ -74,6 +77,7 @@
 //                                        side by side with their difference
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
 //                                        fly 5 s more, in a hidden window and 1/60 s steps; print the slowest frame, quit
+//   --stats                              start with the stats shown
 //   --mute                               start with the sound off
 //   --sound-file file.wav                with --screenshot or --flight-test: mix the sound of the frames drawn, in step
 //                                        with them, and save it as a WAV file
@@ -105,6 +109,37 @@ static bool newSeedPressed = false;
 
 // The sound is off (key M)
 static bool muted = false;
+
+// What is written over the picture (src/render/overlay.h): the help (F1), the stats (0), and a caption for two seconds
+// after a key changes something, so that a video explains itself
+static bool showHelp = false, showStats = false;
+static std::string caption;
+static double captionAt = -100.0;    // when it was set, in real seconds
+static void Caption(const std::string &text)
+{
+	caption = text;
+	captionAt = glfwGetTime();
+	std::cout << text << std::endl;
+}
+static const char *helpText =
+	"W, S or Up, Down: walk forwards, backwards\n"
+	"A, D: step sideways\n"
+	"Left, Right or the mouse: look around\n"
+	"Shift: run\n"
+	"F: flashlight\n"
+	"N: noclip (fly through walls)\n"
+	"T: teleport 1,000,000 m east\n"
+	"G: a new maze\n"
+	"M: sound off, on\n"
+	"1: ambient occlusion: off, SSAO, GTAO\n"
+	"2: bloom\n"
+	"3: light probes (bounced light)\n"
+	"4: ray tracing (mirrors, glass, water)\n"
+	"6: next debug view\n"
+	"0: stats\n"
+	"F1: this help\n"
+	"Tab: release the mouse\n"
+	"Esc: quit";
 
 // What the renderer draws besides the maze: the flashlight (key F), ambient occlusion (key 1), bloom (key 2), and
 // which debug view (key 6)
@@ -320,11 +355,12 @@ int main(int argc, char **argv)
 		}
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
+		else if (arg == "--stats") showStats = true;
 		else if (arg == "--mute") muted = true;
 		else if (arg == "--sound-file" && i + 1 < argc) soundFile = argv[++i];
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--mute] [--sound-file file.wav]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
 			return 1;
 		}
 	}
@@ -378,8 +414,7 @@ int main(int argc, char **argv)
 	if (!hidden)
 	{
 		SetMouseCaptured(true);
-		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          1 ambient occlusion, 2 bloom, F flashlight, N noclip, T teleport, G new maze, M sound, 6 debug view, Tab release or capture the mouse, Esc quit" << std::endl;
+		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run, F1 help with every key, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -396,8 +431,9 @@ int main(int argc, char **argv)
 	const bool monsterLoaded = LoadSkinnedModel(PROJECT_DIR "/assets/models/monster.glb", monsterModel, modelError);
 	if (!monsterLoaded) std::cerr << "Warning: could not load the monster's model, assets/models/monster.glb: " << modelError << std::endl;
 
-	// The renderer: shaders, materials and render targets
+	// The renderer: shaders, materials and render targets; and the text over the picture
 	std::unique_ptr<Renderer> renderer(new Renderer(monsterModel));
+	std::unique_ptr<Overlay> overlay(new Overlay());
 
 	// The Hollow, and the director that sends it
 	Monster monster(monsterModel);
@@ -461,6 +497,7 @@ int main(int argc, char **argv)
 
 	int framesDrawn = 0;
 	int exitCode = 0;
+	float shownFps = 0.0f, shownSoundLoad = 0.0f, shownProbeUpdates = 0.0f, shownProbeRays = 0.0f;    // as last measured for the title, for the stats
 	float simulatedTime = 0.0f;    // seconds of game time, for the flickering panels
 	float fTime = 0.0f;			// Time for measuring fps
 	unsigned long frames = 0;
@@ -667,6 +704,36 @@ int main(int argc, char **argv)
 			if (soundFile != NULL && !audio->mixToFile(soundFile, deltaTime)) exitCode = 1;
 		}
 
+		// The text over the picture: a caption for 2 s after a key changes something, fading out over its last half
+		// second; the stats (0) and the help (F1)
+		const double captionAge = glfwGetTime() - captionAt;
+		if (captionAge < 2.0) overlay->add(caption, Overlay::Place::BottomMiddle, glm::vec4(1.0f, 0.95f, 0.75f, (float)glm::min(1.0, 2.0 * (2.0 - captionAge))));
+		if (showStats)
+		{
+			std::stringstream stats;
+			// Lines of at most about 56 letters, so that the stats and the help fit side by side in a 16:9 window
+			stats << std::fixed << std::setprecision(1) << "Frames per second: " << shownFps << " (" << (shownFps > 0.0f ? 1000.0f / shownFps : 0.0f) << " ms a frame)\nGPU ms:";
+			for (int pass = 0; pass < GpuTimers::passCount; ++pass)
+			{
+				stats << (pass == 4 ? "\n  " : pass > 0 ? ", " : " ") << GpuTimers::Name((GpuTimers::Pass)pass) << " " << renderer->timers().recentMs((GpuTimers::Pass)pass);
+			}
+			const Specular &rt = renderer->specular();
+			if (renderSettings.rayTracing && rt.layerMs() > 0.0f) stats << "\nRay tracing: " << rt.layerMs() << " ms on the CPU at 1/" << rt.scale() << " size,\n  " << rt.rays() / (rt.layerMs() * 1000.0f) << " million rays a second";
+			if (renderSettings.gi) stats << "\nLight probes: " << std::setprecision(0) << shownProbeUpdates << " updated a second,\n  " << std::setprecision(2) << shownProbeRays / 1e6f << " million rays a second" << std::setprecision(1);
+			const ChunkCoord here = world->origin();
+			const ChunkLayout *layout = world->layoutAt(here);
+			stats << "\nChunk (" << here.x << ", " << here.z << "), " << player.position.x << " m east and " << player.position.z << " m south in it"
+			      << (layout != NULL ? std::string(",\n  in the ") + ZoneName(layout->zone) : std::string())
+			      << "\n" << world->chunksLoaded() << " chunks loaded, " << world->chunksBuilt() << " built and " << world->chunksFreed() << " freed so far";
+			if (monster.present()) stats << "\nThe Hollow: " << Monster::StateName(monster.state()) << ", " << glm::length(monster.position() - glm::vec2(player.position.x, player.position.z)) << " m away";
+			else if (director.phase() == Director::Phase::Omen) stats << "\nThe Hollow: coming (the omen)";
+			else if (director.phase() == Director::Phase::Quiet) stats << "\nThe Hollow: away, back in " << std::setprecision(0) << director.timeToNext() << " s" << std::setprecision(1);
+			if (soundscape) stats << "\nSound: tension " << std::setprecision(2) << soundscape->tension() << ", the mixing thread " << std::setprecision(1) << 100.0f * shownSoundLoad << "% busy" << (muted ? " (muted)" : "");
+			overlay->add(stats.str(), Overlay::Place::TopLeft, glm::vec4(0.85f, 1.0f, 0.85f, 1.0f));
+		}
+		if (showHelp) overlay->add(helpText, Overlay::Place::TopRight);
+		overlay->draw(sceneFBO, width, height);
+
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
 		{
@@ -750,12 +817,16 @@ int main(int argc, char **argv)
 		fTime += frameTime;
 		if (fTime > 2.0f) {
 			float fps = frames / fTime;
+			shownFps = fps;
+			if (audio) shownSoundLoad = audio->load();
 			// The light probes over the same seconds: how many were updated a second, and the rays they traced
 			const ProbeField &probes = renderer->probes();
 			const float probeUpdates = (probes.updates() - titleProbeUpdates) / fTime;
 			const float probeRays = (probes.raysTraced() - titleProbeRays) / fTime;
 			titleProbeUpdates = probes.updates();
 			titleProbeRays = probes.raysTraced();
+			shownProbeUpdates = probeUpdates;
+			shownProbeRays = probeRays;
 			frames = 0;
 			fTime = 0;
 			std::stringstream stream;
@@ -780,6 +851,7 @@ int main(int argc, char **argv)
 	// Clean up: the sound first, and the maze and the renderer while their GPU objects can still be freed
 	soundscape.reset();
 	audio.reset();
+	overlay.reset();
 	world.reset();
 	renderer.reset();
 	glDeleteFramebuffers(1, &sceneFBO);    // deleting 0 does nothing, so this is fine without a screenshot
@@ -797,40 +869,61 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	// Tab releases the mouse (to use other windows), or captures it again
 	if (key == GLFW_KEY_TAB && action == GLFW_PRESS) SetMouseCaptured(!mouseCaptured);
 
-	if (key == GLFW_KEY_1 && action == GLFW_PRESS)
+	if (action != GLFW_PRESS) return;
+	const char *onOff[2] = { "off", "on" };
+	if (key == GLFW_KEY_1)
 	{
 		renderSettings.occlusion = (Occlusion)(((int)renderSettings.occlusion + 1) % (int)Occlusion::count);
-		std::cout << "Ambient occlusion: " << OcclusionName(renderSettings.occlusion) << std::endl;
+		const char *names[(int)Occlusion::count] = { "off", "SSAO (screen-space ambient occlusion)", "GTAO (ground-truth ambient occlusion, from horizons)" };
+		Caption(std::string("Ambient occlusion: ") + names[(int)renderSettings.occlusion]);
 	}
-	if (key == GLFW_KEY_2 && action == GLFW_PRESS)
+	if (key == GLFW_KEY_2)
 	{
 		renderSettings.bloom = !renderSettings.bloom;
-		std::cout << "Bloom: " << (renderSettings.bloom ? "on" : "off") << std::endl;
+		Caption(std::string("Bloom: ") + onOff[renderSettings.bloom]);
 	}
-	if (key == GLFW_KEY_3 && action == GLFW_PRESS)
+	if (key == GLFW_KEY_3)
 	{
 		renderSettings.gi = !renderSettings.gi;
-		std::cout << "Light probes: " << (renderSettings.gi ? "on" : "off") << std::endl;
+		Caption(renderSettings.gi ? "Light probes on: bounced light, ray traced on the CPU" : "Light probes off: a stand-in for the bounced light");
 	}
-	if (key == GLFW_KEY_4 && action == GLFW_PRESS)
+	if (key == GLFW_KEY_4)
 	{
 		renderSettings.rayTracing = !renderSettings.rayTracing;
-		std::cout << "Ray tracing: " << (renderSettings.rayTracing ? "on" : "off") << std::endl;
+		Caption(std::string("Ray tracing (mirrors, glass, water): ") + onOff[renderSettings.rayTracing]);
 	}
-	if (key == GLFW_KEY_F && action == GLFW_PRESS) renderSettings.flashlight = !renderSettings.flashlight;
-	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
-	if (key == GLFW_KEY_M && action == GLFW_PRESS)
+	if (key == GLFW_KEY_F)
+	{
+		renderSettings.flashlight = !renderSettings.flashlight;
+		Caption(std::string("Flashlight: ") + onOff[renderSettings.flashlight]);
+	}
+	if (key == GLFW_KEY_N)
+	{
+		player.noclip = !player.noclip;
+		Caption(player.noclip ? "Noclip: flying through walls" : "Noclip: off, walking");
+	}
+	if (key == GLFW_KEY_M)
 	{
 		muted = !muted;
-		std::cout << "Sound: " << (muted ? "off" : "on") << std::endl;
+		Caption(std::string("Sound: ") + onOff[!muted]);
 	}
-	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
-	if (key == GLFW_KEY_G && action == GLFW_PRESS) newSeedPressed = true;
-	if (key == GLFW_KEY_6 && action == GLFW_PRESS)
+	if (key == GLFW_KEY_T)
+	{
+		teleportPressed = true;
+		Caption("Teleport: 1,000,000 m east");
+	}
+	if (key == GLFW_KEY_G)
+	{
+		newSeedPressed = true;
+		Caption("A new maze, from a new seed");
+	}
+	if (key == GLFW_KEY_6)
 	{
 		renderSettings.view = (View)(((int)renderSettings.view + 1) % (int)View::count);
-		std::cout << "View: " << ViewName(renderSettings.view) << std::endl;
+		Caption(std::string("View: ") + ViewName(renderSettings.view));
 	}
+	if (key == GLFW_KEY_0) showStats = !showStats;
+	if (key == GLFW_KEY_F1) showHelp = !showHelp;
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);

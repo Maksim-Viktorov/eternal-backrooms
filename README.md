@@ -37,8 +37,12 @@ The program finds its shaders and assets from the source folder, so it runs from
 | G | A new maze, from a new random seed |
 | M | Sound off / on |
 | 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the specular layer, the bounced light alone, the light probes as balls coloured by the light they hold, the map (the maze from above, each chunk coloured by its zone), the creatures' skeletons over the final picture, then the final picture again |
+| 0 | The stats: frames per second, GPU time per pass, the ray tracer, the chunk you are in, the Hollow, the sound |
+| F1 | Help: every key |
 | Tab | Release or capture the mouse |
 | Esc | Quit |
+
+A caption at the bottom of the window says what a key has just changed, for two seconds.
 
 ## Developer options
 
@@ -55,6 +59,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | `--screenshot file.png [--frames n]` | Draw n frames (1 if not given) in a hidden window, save the last one as a PNG file, and quit |
 | `--rt-compare file.png [--frames n]` | As `--screenshot`, without ambient occlusion and ray tracing; then trace and shade the same picture on the CPU, print how far it is from the GPU's, and save both side by side with their difference |
 | `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass, the ray tracer's time and speed, the light probes' update rate and the sound thread's load, and quit |
+| `--stats` | Start with the stats shown |
 | `--mute` | Start with the sound off |
 | `--sound-file file.wav` | With `--screenshot` or `--flight-test`: mix the sound of the frames drawn, in step with them, and save it as a WAV file |
 
@@ -93,3 +98,4 @@ Libraries, in `external/`, from the course's lab template:
 Libraries added for the project, in `external/`:
 
 - [miniaudio](https://miniaud.io) 0.11.26 by David Reid (public domain or MIT No Attribution; `external/miniaudio/LICENSE`): sound output, mixing and 3D placement.
+- [stb_easy_font](https://github.com/nothings/stb) 1.2 by Sean Barrett (public domain or MIT): the letters of the text over the picture.
