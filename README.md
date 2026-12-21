@@ -77,3 +77,7 @@ Libraries, in `external/`, from the course's lab template:
 - [GLM](https://github.com/g-truc/glm) 0.9.7.1 (MIT licence): vectors and matrices.
 - [tinygltf](https://github.com/syoyo/tinygltf) 2.9.3 (MIT licence): glTF models.
 - [stb_image and stb_image_write](https://github.com/nothings/stb) (public domain): reading and writing images.
+
+Libraries added for the project, in `external/`:
+
+- [miniaudio](https://miniaud.io) 0.11.26 by David Reid (public domain or MIT No Attribution; `external/miniaudio/LICENSE`): sound output, mixing and 3D placement.

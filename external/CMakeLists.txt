@@ -11,6 +11,17 @@ include_directories(
 )
 
 
+### miniaudio ###
+# Sound (src/audio/): one C file. On Linux it opens the system's sound library (PulseAudio, ALSA or JACK) when the
+# program runs, so it needs no development packages to build, only the dynamic loader and threads.
+
+add_library(miniaudio STATIC miniaudio/miniaudio.c)
+target_link_libraries(miniaudio ${CMAKE_DL_LIBS} Threads::Threads)
+if(UNIX)
+	target_link_libraries(miniaudio m)
+endif()
+
+
 ### GLFW ###
 
 add_subdirectory (glfw-3.1.2)
