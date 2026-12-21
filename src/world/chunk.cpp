@@ -275,6 +275,105 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
+	// Things left in the rooms, which ones and how many by zone: office furniture in the Yellow Rooms, glowcaps in the
+	// Overgrowth, a vending machine still lit in the Dark Sector, wet floor signs by the pools of the Flooded Tiles.
+	// At most one in a cell, and none in the showcase room or in a pool. A desk, a filing cabinet, a water cooler or a
+	// vending machine stands with its back to one of its cell's walls; anything else stands in a corner of its cell,
+	// turned any way. Either way it keeps clear of the walls, posts, pillars, pools and lilies, and of the lines
+	// through the middle of the cells, along which the Hollow walks (src/creatures/monster.h): by its radius, 0.35 m,
+	// and 5 cm more.
+	{
+		struct Choice {
+			PropKind kind;
+			int weight;
+		};
+		static const std::vector<Choice> yellowRooms = { { PropKind::OfficeChair, 3 }, { PropKind::Desk, 2 }, { PropKind::FilingCabinet, 2 },
+			{ PropKind::CardboardBoxes, 3 }, { PropKind::WaterCooler, 1 }, { PropKind::VendingMachine, 1 }, { PropKind::CrtTelevision, 1 },
+			{ PropKind::TrafficCone, 1 }, { PropKind::WetFloorSign, 1 }, { PropKind::MopBucket, 1 } };
+		static const std::vector<Choice> pillarHall = { { PropKind::OfficeChair, 3 }, { PropKind::CardboardBoxes, 2 }, { PropKind::TrafficCone, 2 },
+			{ PropKind::CrtTelevision, 1 } };
+		static const std::vector<Choice> overgrowth = { { PropKind::Glowcaps, 4 }, { PropKind::OfficeChair, 1 }, { PropKind::CardboardBoxes, 1 } };
+		static const std::vector<Choice> darkSector = { { PropKind::VendingMachine, 2 }, { PropKind::CrtTelevision, 2 }, { PropKind::Glowcaps, 1 },
+			{ PropKind::OfficeChair, 1 }, { PropKind::CardboardBoxes, 1 }, { PropKind::FilingCabinet, 1 } };
+		static const std::vector<Choice> floodedTiles = { { PropKind::WetFloorSign, 3 }, { PropKind::MopBucket, 3 }, { PropKind::TrafficCone, 2 } };
+		const std::vector<Choice> *choices = &yellowRooms;
+		float chance = 0.08f;    // of a prop in a cell
+		switch (layout.zone) {
+		case Zone::YellowRooms: break;
+		case Zone::PillarHall: choices = &pillarHall, chance = 0.05f; break;
+		case Zone::Overgrowth: choices = &overgrowth, chance = 0.1f; break;
+		case Zone::DarkSector: choices = &darkSector, chance = 0.06f; break;
+		case Zone::FloodedTiles: choices = &floodedTiles, chance = 0.06f; break;
+		}
+		int total = 0;
+		for (const Choice &c : *choices) total += c.weight;
+		std::vector<Rect> taken = ChunkWalls(layout);
+		auto overlaps = [&](const Rect &r) {
+			for (const Rect &t : taken) {
+				if (r.min.x < t.max.x - 0.01f && t.min.x < r.max.x - 0.01f && r.min.y < t.max.y - 0.01f && t.min.y < r.max.y - 0.01f) return true;
+			}
+			return false;
+		};
+		const float clear = 0.4f, face = 0.5f * cellSize - 0.5f * wallThickness;    // from the cell's middle lines; to a wall's face
+		Rng furniture(Hash(seed, coord.x, coord.z, Purpose::Furniture));
+		for (int z = 0; z < n; ++z) {
+			for (int x = 0; x < n; ++x) {
+				if (!furniture.chance(chance)) continue;
+				int pick = furniture.below(total);
+				PropKind kind = choices->front().kind;
+				for (const Choice &c : *choices) {
+					if (pick < c.weight) {
+						kind = c.kind;
+						break;
+					}
+					pick -= c.weight;
+				}
+				if ((spawn && x < showcaseCells && z < showcaseCells) || PoolAt(layout, x, z)) continue;
+				const glm::vec2 middle = (glm::vec2(x, z) + 0.5f) * cellSize;
+				const Rect f = PropFootprint(kind);
+				Prop prop{ kind, middle, 0.0f };
+				if (StandsAgainstWall(kind)) {
+					// Its back 1 cm from a wall's face, facing into the cell, slid along the wall as far as it fits
+					const bool walls[4] = { layout.wallX[z][x], layout.wallX[z][x + 1], layout.wallZ[z][x], layout.wallZ[z + 1][x] };
+					const glm::vec2 inwards[4] = { glm::vec2(1, 0), glm::vec2(-1, 0), glm::vec2(0, 1), glm::vec2(0, -1) };
+					const int first = furniture.below(4);
+					int side = -1;
+					for (int k = 0; k < 4 && side < 0; ++k) {
+						if (walls[(first + k) % 4]) side = (first + k) % 4;
+					}
+					if (side < 0) continue;
+					const glm::vec2 in = inwards[side], along(in.y, -in.x);    // along: the prop's own +x
+					const float room = face - std::max(-f.min.x, f.max.x) - 0.05f;
+					prop.yaw = std::atan2(in.x, in.y);
+					prop.position = middle - in * (face - 0.01f + f.min.y) + along * (room > 0.0f ? room * (2.0f * furniture.uniform() - 1.0f) : 0.0f);
+				} else {
+					// In a corner of the cell, turned any way, or square to the walls if that way it does not fit
+					const glm::vec2 corner(furniture.chance(0.5f) ? 1.0f : -1.0f, furniture.chance(0.5f) ? 1.0f : -1.0f);
+					const float yaw = 6.2831853f * furniture.uniform();
+					bool fits = false;
+					for (float tryYaw : { yaw, 1.5707963f * std::round(yaw / 1.5707963f) }) {
+						const Rect b = PropBounds(Prop{ kind, glm::vec2(0.0f), tryYaw });    // round where it stands
+						glm::vec2 lo, hi;    // where it can stand, from the middle of the cell
+						for (int a = 0; a < 2; ++a) {
+							lo[a] = corner[a] > 0.0f ? clear - b.min[a] : -(face - 0.02f) - b.min[a];
+							hi[a] = corner[a] > 0.0f ? face - 0.02f - b.max[a] : -clear - b.max[a];
+						}
+						if (lo.x > hi.x || lo.y > hi.y) continue;
+						prop.yaw = tryYaw;
+						prop.position = middle + lo + (hi - lo) * glm::vec2(furniture.uniform(), furniture.uniform());
+						fits = true;
+						break;
+					}
+					if (!fits) continue;
+				}
+				const Rect bounds = PropBounds(prop);
+				if (overlaps(bounds)) continue;
+				layout.props.push_back(prop);
+				taken.push_back(bounds);
+			}
+		}
+	}
+
 	// 4. Ceiling panels: one in every cell, or in every second cell of a large room
 	Rng lights(Hash(seed, coord.x, coord.z, Purpose::Lights));
 	for (const CellRect &r : rooms) {
@@ -398,13 +497,11 @@ std::vector<Rect> ChunkWalls(const ChunkLayout &layout) {
 		rects.push_back({ centre - glm::vec2(pillarSize / 2.0f), centre + glm::vec2(pillarSize / 2.0f) });
 	}
 
-	// Nobody walks into a pool, or through a lily
+	// Nobody walks into a pool, or through a prop
 	for (const glm::ivec4 &p : layout.pools) {
 		rects.push_back({ glm::vec2(p.x, p.y) * cellSize, glm::vec2(p.z, p.w) * cellSize });
 	}
-	for (const Prop &p : layout.props) {
-		rects.push_back({ p.position - glm::vec2(glassLilyRadius), p.position + glm::vec2(glassLilyRadius) });
-	}
+	for (const Prop &p : layout.props) rects.push_back(PropBounds(p));
 	return rects;
 }
 

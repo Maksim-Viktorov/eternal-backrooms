@@ -73,7 +73,7 @@ bool ScreenRect(const glm::mat4 &viewProjection, glm::vec3 lo, glm::vec3 hi, glm
 }
 
 Specular::Specular(JobPool &pool, const MaterialTextures &textures) : pool_(pool), textures_(textures) {
-	scene_.lily = std::make_shared<const TracedMesh>(MakeGlassLily());
+	scene_.propMeshes = MakePropMeshes();
 	glGenTextures(1, &texture_);
 	glBindTexture(GL_TEXTURE_2D, texture_);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -137,8 +137,10 @@ void Specular::findRects() {
 			}
 			if (c.flags & pool) add(glm::vec3(x0, waterLevel, z0), glm::vec3(x1, waterLevel, z1));
 			for (int i = 0; i < c.propCount; ++i) {
-				const glm::vec3 &at = scene_.props[c.firstProp + i].position;
-				add(at + scene_.lily->bvh.lo(), at + scene_.lily->bvh.hi());
+				const SceneProp &prop = scene_.props[c.firstProp + i];
+				if (prop.kind != PropKind::GlassLily) continue;    // the only one with glass
+				const TracedMesh &lily = *scene_.propMeshes[(int)PropKind::GlassLily];
+				add(prop.position + lily.bvh.lo(), prop.position + lily.bvh.hi());
 			}
 		}
 	}

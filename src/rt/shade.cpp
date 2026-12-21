@@ -19,7 +19,8 @@ const float lightRange = 7.0f;
 const float F0 = 0.04f;
 const float flashlightInner = 0.94f, flashlightOuter = 0.90f, flashlightRange = 30.0f;
 const float hazeDistance = 45.0f;
-const float roughness[materialCount] = { 0.7f, 0.95f, 0.9f, 0.4f, 0.8f, 0.25f, 0.12f, 0.95f, 0.05f, 0.05f, 0.6f, 0.55f };
+const float roughness[materialCount] = { 0.7f, 0.95f, 0.9f, 0.4f, 0.8f, 0.25f, 0.12f, 0.95f, 0.05f, 0.05f, 0.6f, 0.55f, 0.75f, 0.3f, 0.5f };
+const float glowRadiance = 3.0f;    // a Glowing surface gives off its colour times this, as shaders/gbuffer.frag
 
 uint8_t ToSrgb(float c) {
 	c = std::min(std::max(c, 0.0f), 1.0f);
@@ -199,9 +200,11 @@ bool ProbeIrradiance(const Scene &scene, glm::vec3 position, glm::vec3 N, glm::v
 
 // A surface's colour, as shaders/gbuffer.frag records it: wet carpet is the carpet, darkened where it is wet
 glm::vec3 Albedo(const MaterialTextures &textures, const Hit &hit, float footprint) {
-	return hit.material == WetCarpet
-		? textures.sample(Carpet, SurfaceUV(hit), footprint) * (1.0f - 0.45f * hit.wetness)
-		: textures.sample(hit.material, SurfaceUV(hit), footprint);
+	if (hit.material == WetCarpet) return textures.sample(Carpet, SurfaceUV(hit), footprint) * (1.0f - 0.45f * hit.wetness);
+	// The palette's colours are flat: the texel at the middle of a colour's square is that colour from any distance,
+	// where smaller mip levels would blend it with its neighbours
+	if (hit.material == Painted || hit.material == Glossy || hit.material == Glowing) return textures.sample(hit.material, hit.uv, 0.0f);
+	return textures.sample(hit.material, SurfaceUV(hit), footprint);
 }
 
 }
@@ -277,12 +280,18 @@ glm::vec3 Shade(const Scene &scene, const MaterialTextures &textures, const Hit 
 	colour += FlashlightLighting(scene, hit.position, N, V, albedo, r);
 	colour += albedo / pi * BouncedIrradiance(scene, hit.position, N);
 	if (hit.material == PanelDiffuser) colour += scene.panelLight * scene.cellAt(hit.cell)->brightness;
+	if (hit.material == Glowing) colour += glowRadiance * albedo;
 	return colour;
 }
 
 glm::vec3 ShadeDiffuse(const Scene &scene, const MaterialTextures &textures, const Hit &hit, glm::vec3 direction, float footprint) {
 	const glm::vec3 N = glm::dot(hit.normal, direction) > 0.0f ? -hit.normal : hit.normal;    // the side the ray came from
-	return Albedo(textures, hit, footprint) / pi * (DirectIrradiance(scene, hit.position, N) + BouncedIrradiance(scene, hit.position, N));
+	const glm::vec3 albedo = Albedo(textures, hit, footprint);
+	glm::vec3 colour = albedo / pi * (DirectIrradiance(scene, hit.position, N) + BouncedIrradiance(scene, hit.position, N));
+	// A glowing prop's own light, which reaches the rest of the maze only this way, through the light probes (the
+	// panels' light reaches it directly, so their glow is not counted here as well)
+	if (hit.material == Glowing) colour += glowRadiance * albedo;
+	return colour;
 }
 
 glm::vec3 BouncedIrradiance(const Scene &scene, glm::vec3 position, glm::vec3 N) {

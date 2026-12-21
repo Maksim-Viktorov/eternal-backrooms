@@ -20,6 +20,7 @@ struct Hit {
 	glm::vec3 faceNormal;  // the outward normal of the flat triangle or face that was hit, for telling inside from outside
 	int material;          // in the Material list of world/chunk_mesh.h
 	float wetness;         // how wet a puddle is there, 0 to 1
+	glm::vec2 uv;          // the texture coordinates of a prop's mesh there (on the maze's own surfaces, see SurfaceUV)
 	glm::ivec2 cell;       // the cell the point is in
 };
 
@@ -27,8 +28,8 @@ struct Hit {
 // grid or enters a chunk that is not loaded first: then it only sees the haze, as the GPU would.
 bool Trace(const Scene &scene, const Ray &ray, float tMin, float tMax, Hit &hit);
 
-// Whether a wall, post, pillar, pool side or the floor stands between two points: the shadow rays, which see what
-// the GPU's shadow maps see (the chunks' meshes; props and water cast no shadows)
+// Whether a wall, post, pillar, pool side, prop or the floor stands between two points: the shadow rays, which see
+// what the GPU's shadow maps see (the chunks' meshes, props included; glass lilies and water cast no shadows)
 bool Blocked(const Scene &scene, glm::vec3 from, glm::vec3 to);
 
 // Whether the straight path from a to b, seen from above, crosses no wall: exactly as WallFree in

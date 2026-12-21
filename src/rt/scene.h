@@ -27,11 +27,15 @@ struct TracedMesh {
 	Bvh bvh;
 	std::vector<glm::vec3> positions;  // one per vertex
 	std::vector<glm::vec3> normals;    // one per vertex
+	std::vector<glm::vec2> uvs;        // one per vertex
 	std::vector<uint32_t> indices;     // three per triangle
 	std::vector<uint8_t> materials;    // one per triangle
 
 	explicit TracedMesh(const PropMesh &prop);
 };
+
+// A traced mesh for every kind of prop, in the order of PropKind
+std::vector<std::shared_ptr<const TracedMesh>> MakePropMeshes();
 
 // One cell of the grid. The bits of `flags`:
 namespace CellBits {
@@ -59,6 +63,7 @@ struct Cell {
 struct SceneProp {
 	PropKind kind;
 	glm::vec3 position;    // where it stands, measured from the origin
+	glm::vec2 turn;        // (cos, sin) of its yaw: its mesh's +z turned towards (sin, cos)
 };
 
 class Scene {
@@ -70,7 +75,7 @@ public:
 	std::vector<Cell> cells;              // size * size, row by row
 	std::vector<Puddle> puddles;          // their centres measured from the origin
 	std::vector<SceneProp> props;         // sorted by cell
-	std::shared_ptr<const TracedMesh> lily;
+	std::vector<std::shared_ptr<const TracedMesh>> propMeshes;    // one for each PropKind (MakePropMeshes)
 
 	// The lights, as the renderer sets them (see render/renderer.cpp)
 	glm::vec3 panelLight = glm::vec3(0.0f);       // a panel's radiance at full brightness

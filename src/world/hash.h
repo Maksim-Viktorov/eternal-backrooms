@@ -26,6 +26,7 @@ enum class Purpose : uint64_t {
 	Rooms, Loops, Lights, Pillars,
 	Pattern,    // the patterns of images made in code
 	Mirrors, Puddles, Pools, Props,
+	Furniture,    // the props other than the glass lilies
 };
 
 // One 64-bit hash of a seed, two coordinates and a purpose.

@@ -1,5 +1,9 @@
 #include <world/chunk_mesh.h>
 
+#include <world/props.h>
+
+#include <cmath>
+
 // Each one divides 40 m, or is a whole number of 0.625 m ceiling tiles, so textures carry on across chunk borders
 const float materialRepeat[materialCount] = {
 	1.25f,    // Wallpaper: 8 columns of pattern
@@ -14,6 +18,9 @@ const float materialRepeat[materialCount] = {
 	2.5f,
 	2.5f,
 	1.0f,     // Creature: its texture is an atlas of flat colours, spread over the monster's model
+	1.0f,     // Painted, Glossy and Glowing: the palette, each vertex at the middle of its colour's square
+	1.0f,
+	1.0f,
 };
 
 ZoneLook LookOf(Zone zone) {
@@ -195,6 +202,22 @@ ChunkMesh BuildChunkMesh(const ChunkLayout &layout) {
 		glm::vec3 half(pillarSize / 2.0f, 0.0f, pillarSize / 2.0f);
 		glm::vec3 lo = glm::vec3(p.x * s, 0.0f, p.y * s) - half, hi = glm::vec3(p.x * s, h, p.y * s) + half;
 		for (Facing f : { MinusX, PlusX, MinusZ, PlusZ, PlusY }) AddFace(mesh, lo, hi, f, look.walls);
+	}
+
+	// The props, turned and moved to where they stand (but not the glass lilies, which the renderer draws itself, for
+	// their glass)
+	for (const Prop &p : layout.props) {
+		if (p.kind == PropKind::GlassLily) continue;
+		const ChunkMesh &prop = PropMeshOf(p.kind).mesh;
+		const float cosYaw = std::cos(p.yaw), sinYaw = std::sin(p.yaw);
+		auto turn = [&](glm::vec3 v) { return glm::vec3(cosYaw * v.x + sinYaw * v.z, v.y, -sinYaw * v.x + cosYaw * v.z); };
+		const uint32_t first = (uint32_t)mesh.vertices.size();
+		for (WorldVertex v : prop.vertices) {
+			v.position = turn(v.position) + glm::vec3(p.position.x, 0.0f, p.position.y);
+			v.normal = turn(v.normal);
+			mesh.vertices.push_back(v);
+		}
+		for (uint32_t i : prop.indices) mesh.indices.push_back(first + i);
 	}
 	return mesh;
 }

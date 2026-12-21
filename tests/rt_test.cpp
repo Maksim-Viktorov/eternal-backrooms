@@ -187,6 +187,7 @@ static void BuildBlock(uint64_t seed, ChunkCoord origin, Block &b) {
 			add(second, offset, false);
 		}
 		for (const Prop &prop : layout.props) {
+			if (prop.kind != PropKind::GlassLily) continue;    // the others are in the chunk's mesh
 			const glm::vec3 at = offset + glm::vec3(prop.position.x, 0.0f, prop.position.y);
 			for (size_t k = 0; k < lily.mesh.indices.size(); k += 3) {
 				const WorldVertex *v[3] = { &lily.mesh.vertices[lily.mesh.indices[k]], &lily.mesh.vertices[lily.mesh.indices[k + 1]],
@@ -201,12 +202,12 @@ static void BuildBlock(uint64_t seed, ChunkCoord origin, Block &b) {
 		if (chunk.x < -2 || chunk.y < -2 || chunk.x > 1 || chunk.y > 1) return NULL;
 		return &b.layouts[(chunk.y + 2) * 4 + chunk.x + 2];
 	}, NULL);
-	b.scene.lily = std::make_shared<const TracedMesh>(lily);
+	b.scene.propMeshes = MakePropMeshes();
 }
 
 static const char *const materialNames[materialCount] = {
 	"wallpaper", "carpet", "ceiling tiles", "panel", "concrete", "pool tiles", "mirror", "wet carpet", "water", "glass", "stem",
-	"creature"
+	"creature", "painted", "glossy", "glowing"
 };
 
 // The ray tracer's walk over the grid of cells meets the same surfaces as the GPU's meshes, at the same distance,

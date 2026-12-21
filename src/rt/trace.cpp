@@ -55,7 +55,7 @@ bool EntersBox(const Ray &ray, glm::vec3 lo, glm::vec3 hi, float tMin, float tMa
 
 // The ray against everything in one cell with t in [tMin, hit.t). The floor, the ceiling and the pool's planes are
 // infinite, so they count only between tEnter and tExit, while the ray is over the cell. Returns whether anything
-// was met; then hit holds the nearest. With `shadow`, only what the GPU's shadow maps see: no water, no props.
+// was met; then hit holds the nearest. With `shadow`, only what the GPU's shadow maps see: no water, no glass lilies.
 bool TraceCell(const Scene &scene, const Cell &cell, glm::ivec2 c, const Ray &ray, float tMin, float tEnter,
 	float tExit, bool shadow, Hit &hit) {
 	const glm::vec3 &o = ray.origin, &d = ray.direction;
@@ -120,21 +120,26 @@ bool TraceCell(const Scene &scene, const Cell &cell, glm::ivec2 c, const Ray &ra
 		if (d.z > 0.0f) side(poolSouth, (corner.y + cellSize - o.z) / d.z, glm::vec3(0.0f, 0.0f, -1.0f));
 	}
 
-	if (!shadow && scene.lily) {
-		const TracedMesh &mesh = *scene.lily;    // the only kind of prop so far
-		for (int i = 0; i < cell.propCount; ++i) {
-			const SceneProp &prop = scene.props[cell.firstProp + i];
-			Ray local = ray;
-			local.origin -= prop.position;    // the mesh is measured from where the prop stands
-			float t = hit.t;
-			Bvh::Hit triangle;
-			if (!mesh.bvh.intersect(local, tMin, t, triangle)) continue;
-			const uint32_t *v = &mesh.indices[3 * triangle.triangle];
-			glm::vec3 a = mesh.positions[v[0]], b = mesh.positions[v[1]], e = mesh.positions[v[2]];
-			take(t, glm::normalize((1.0f - triangle.u - triangle.v) * mesh.normals[v[0]] + triangle.u * mesh.normals[v[1]]
-				+ triangle.v * mesh.normals[v[2]]), mesh.materials[triangle.triangle]);
-			hit.faceNormal = glm::normalize(glm::cross(b - a, e - a));
-		}
+	// The props standing in the cell, each traced in its mesh's own space: the ray moved to where the prop stands and
+	// turned back by its yaw, and what it meets turned the prop's way again
+	for (int i = 0; i < cell.propCount && !scene.propMeshes.empty(); ++i) {
+		const SceneProp &prop = scene.props[cell.firstProp + i];
+		if (shadow && prop.kind == PropKind::GlassLily) continue;
+		const TracedMesh &mesh = *scene.propMeshes[(int)prop.kind];
+		const float cosYaw = prop.turn.x, sinYaw = prop.turn.y;
+		auto toMesh = [&](glm::vec3 v) { return glm::vec3(cosYaw * v.x - sinYaw * v.z, v.y, sinYaw * v.x + cosYaw * v.z); };
+		auto fromMesh = [&](glm::vec3 v) { return glm::vec3(cosYaw * v.x + sinYaw * v.z, v.y, -sinYaw * v.x + cosYaw * v.z); };
+		const Ray local = MakeRay(toMesh(ray.origin - prop.position), toMesh(ray.direction));
+		float t = hit.t;
+		Bvh::Hit triangle;
+		if (!mesh.bvh.intersect(local, tMin, t, triangle)) continue;
+		const uint32_t *v = &mesh.indices[3 * triangle.triangle];
+		const float w = 1.0f - triangle.u - triangle.v;
+		const glm::vec3 a = mesh.positions[v[0]], b = mesh.positions[v[1]], e = mesh.positions[v[2]];
+		take(t, fromMesh(glm::normalize(w * mesh.normals[v[0]] + triangle.u * mesh.normals[v[1]] + triangle.v * mesh.normals[v[2]])),
+			mesh.materials[triangle.triangle]);
+		hit.faceNormal = fromMesh(glm::normalize(glm::cross(b - a, e - a)));
+		hit.uv = w * mesh.uvs[v[0]] + triangle.u * mesh.uvs[v[1]] + triangle.v * mesh.uvs[v[2]];
 	}
 
 	if (found) {
@@ -242,6 +247,7 @@ glm::vec2 SurfaceUV(const Hit &hit) {
 	}
 	case WetCarpet: return glm::vec2(q.x, q.z) / materialRepeat[Carpet];
 	case Mirror: case Water: case Glass: case Stem: return glm::vec2(0.0f);    // plain colours
+	case Painted: case Glossy: case Glowing: return hit.uv;                      // the palette, as the prop's mesh has it
 	default: break;
 	}
 	const float repeat = materialRepeat[hit.material];

@@ -54,12 +54,17 @@ inline bool operator==(const Puddle &a, const Puddle &b) {
 }
 
 // Things that stand in the maze; their meshes are made in world/props.cpp
-enum class PropKind : uint8_t { GlassLily };
+enum class PropKind : uint8_t {
+	GlassLily, OfficeChair, Desk, FilingCabinet, WetFloorSign, TrafficCone, MopBucket, CardboardBoxes, WaterCooler,
+	VendingMachine, CrtTelevision, Glowcaps
+};
+const int propKindCount = 12;
 struct Prop {
 	PropKind kind;
 	glm::vec2 position;    // where it stands on the floor, in metres from the chunk's corner
+	float yaw = 0.0f;      // radians: its front, +z in its mesh, turned towards (sin yaw, cos yaw)
 };
-inline bool operator==(const Prop &a, const Prop &b) { return a.kind == b.kind && a.position == b.position; }
+inline bool operator==(const Prop &a, const Prop &b) { return a.kind == b.kind && a.position == b.position && a.yaw == b.yaw; }
 
 // Where a point (metres from the chunk's corner) is in a puddle's own coordinates, in which its half sizes are 1
 glm::vec2 PuddleLocal(const Puddle &puddle, glm::vec2 point);

@@ -4,15 +4,23 @@
 #include <world/hash.h>
 
 #include <algorithm>
+#include <cmath>
 
 TracedMesh::TracedMesh(const PropMesh &prop) {
 	for (const WorldVertex &v : prop.mesh.vertices) {
 		positions.push_back(v.position);
 		normals.push_back(v.normal);
+		uvs.push_back(v.uv);
 	}
 	indices = prop.mesh.indices;
 	for (size_t k = 0; k < indices.size(); k += 3) materials.push_back((uint8_t)(prop.mesh.vertices[indices[k]].material + 0.5f));
 	bvh.build(positions, indices);
+}
+
+std::vector<std::shared_ptr<const TracedMesh>> MakePropMeshes() {
+	std::vector<std::shared_ptr<const TracedMesh>> meshes;
+	for (int k = 0; k < propKindCount; ++k) meshes.push_back(std::make_shared<const TracedMesh>(PropMeshOf((PropKind)k)));
+	return meshes;
 }
 
 void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm::ivec2 chunk)> &layoutAt,
@@ -108,7 +116,10 @@ void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm
 			for (const Prop &p : l.props) {
 				glm::ivec2 cell = glm::ivec2(glm::floor(p.position / cellSize));
 				int i = index(cell.x, cell.y);
-				if (i >= 0) found.push_back(Found{ i, SceneProp{ p.kind, glm::vec3(p.position.x + offset.x, 0.0f, p.position.y + offset.y) } });
+				if (i >= 0) {
+					const glm::vec3 at(p.position.x + offset.x, 0.0f, p.position.y + offset.y);
+					found.push_back(Found{ i, SceneProp{ p.kind, at, glm::vec2(std::cos(p.yaw), std::sin(p.yaw)) } });
+				}
 			}
 		}
 	}

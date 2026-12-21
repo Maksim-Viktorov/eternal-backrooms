@@ -88,6 +88,18 @@ static Image CreatureSkin(const SkinnedModel &model, int size) {
 	return image;
 }
 
+// The props' palette (world/props.h): 4 x 4 squares of flat colour
+static Image Palette(int size) {
+	Image image = MakeSolid(size, glm::vec3(1.0f));
+	for (int y = 0; y < size; ++y) {
+		for (int x = 0; x < size; ++x) {
+			const glm::vec3 c = PaintColour((Paint)((y * 4 / size) * 4 + x * 4 / size));
+			for (int k = 0; k < 3; ++k) image.pixels[((size_t)y * size + x) * 4 + k] = (uint8_t)std::lround(c[k] * 255.0f);
+		}
+	}
+	return image;
+}
+
 const char *ViewName(View view) {
 	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "gi", "probes", "map" };
 	return names[(int)view];
@@ -110,6 +122,7 @@ Renderer::Renderer(const SkinnedModel &monster)
 	layers[Glass] = MakeSolid(textureSize, glm::vec3(0.80f, 0.93f, 0.92f));
 	layers[Stem] = MakeSolid(textureSize, glm::vec3(0.22f, 0.42f, 0.16f));
 	layers[Creature] = CreatureSkin(monster, textureSize);
+	layers[Painted] = layers[Glossy] = layers[Glowing] = Palette(textureSize);
 	materials_ = CreateTextureArray(layers);
 	cpuMaterials_.build(layers);    // the same layers, for the ray tracer (rt/shade.h)
 
@@ -474,9 +487,11 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	BindTexture(0, GL_TEXTURE_2D_ARRAY, materials_);
 	BindTexture(1, GL_TEXTURE_2D, lightGrid_.texture());
 	world.draw(viewProjection, gBufferProgram_.chunkOffset, -1, -1);
-	// The lilies' stems, wherever the snapshot has a lily; their glass comes after the lighting
+	// The lilies' stems, wherever the snapshot has a lily; their glass comes after the lighting (the other props are
+	// in the chunks' meshes)
 	glBindVertexArray(lilyVertexArray_);
 	for (const SceneProp &prop : scene.props) {
+		if (prop.kind != PropKind::GlassLily) continue;
 		glUniform3fv(gBufferProgram_.chunkOffset, 1, &prop.position[0]);
 		glDrawElements(GL_TRIANGLES, lilyStemIndices_, GL_UNSIGNED_INT, (void *)0);
 	}
@@ -586,6 +601,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		}
 		glBindVertexArray(lilyVertexArray_);
 		for (const SceneProp &prop : scene.props) {
+			if (prop.kind != PropKind::GlassLily) continue;
 			glUniform3fv(transparentProgram_.chunkOffset, 1, &prop.position[0]);
 			glDrawElements(GL_TRIANGLES, lilyIndices_ - lilyStemIndices_, GL_UNSIGNED_INT, (void *)(lilyStemIndices_ * sizeof(uint32_t)));
 		}

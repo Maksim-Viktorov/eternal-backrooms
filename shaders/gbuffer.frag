@@ -17,13 +17,14 @@ uniform ivec2 gridCorner;            // the cell of the light grid's texel (0, 0
 uniform vec3 panelLight;             // the light a panel gives off at full brightness (colour times radiance)
 
 const float cellSize = 2.5;
-const int carpet = 1, panelDiffuser = 3, wetCarpet = 7;    // the Material list in world/chunk_mesh.h
+const int carpet = 1, panelDiffuser = 3, wetCarpet = 7, glowing = 14;    // the Material list in world/chunk_mesh.h
 const float carpetRepeat = 2.5;      // metres of floor that the carpet's texture covers once
 
 // How rough each material is (0 a mirror, 1 fully matt), in the order of the Material list in world/chunk_mesh.h:
 // wallpaper, carpet, ceiling tiles, panel diffuser, concrete, pool tiles, mirror, wet carpet (the carpet's),
-// water, glass, stem, creature
-const float roughness[12] = float[12](0.7, 0.95, 0.9, 0.4, 0.8, 0.25, 0.12, 0.95, 0.05, 0.05, 0.6, 0.55);
+// water, glass, stem, creature, painted, glossy, glowing
+const float roughness[15] = float[15](0.7, 0.95, 0.9, 0.4, 0.8, 0.25, 0.12, 0.95, 0.05, 0.05, 0.6, 0.55, 0.75, 0.3, 0.5);
+const float glowRadiance = 3.0;      // a Glowing surface gives off its colour times this
 
 // Octahedral normal encoding (Cigolle et al. 2014): the unit sphere folded onto a square, two numbers per normal
 vec2 SignNotZero(vec2 v) {
@@ -63,6 +64,8 @@ void main() {
 	if (m == panelDiffuser) {
 		ivec2 texel = ivec2(floor(worldPosition.xz / cellSize)) - gridCorner;
 		emission = panelLight * texelFetch(lightGrid, texel, 0).r;
+	} else if (m == glowing) {
+		emission = glowRadiance * albedo;
 	}
 	emissionOut = vec4(emission, material);
 }

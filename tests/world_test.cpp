@@ -405,28 +405,77 @@ static void TestPools() {
 }
 
 // Glass lilies stand only in the Overgrowth and the showcase room, inside their cell and clear of its walls,
-// and at least 0.6 m from the lines through the middle of their cell
+// and at least 0.6 m from the lines through the middle of their cell. The other props: every kind turns up; none
+// in the showcase room or a pool; each inside its cell, clear of every wall, post, pillar, pool and other prop. One
+// that stands against a wall has its back 1 cm from a wall's face; any other keeps 0.4 m from the lines through the
+// middle of its cell, along which the Hollow walks.
 static void TestProps() {
-	bool zones = true, placed = true;
-	int props = 0;
+	bool zones = true, placed = true, clear = true, againstWall = true, middleLines = true, showcase = true;
+	int lilies = 0, others = 0;
+	std::vector<int> kinds(propKindCount, 0);
+	const float face = 0.5f * cellSize - 0.5f * wallThickness;
 	for (uint64_t seed = 1; seed <= 10; ++seed) {
 		for (int64_t z = -5; z <= 5; ++z) {
 			for (int64_t x = -5; x <= 5; ++x) {
 				ChunkLayout c = GenerateChunk(seed, { x, z });
-				for (const Prop &p : c.props) {
-					++props;
-					if (c.zone != Zone::Overgrowth && !(x == 0 && z == 0)) zones = false;
-					glm::vec2 cell = glm::floor(p.position / cellSize);
-					glm::vec2 fromMiddle = glm::abs(p.position - (cell + 0.5f) * cellSize);
-					float clearance = 0.5f * cellSize - 0.5f * wallThickness - glassLilyRadius;
-					if (fromMiddle.x < 0.6f || fromMiddle.y < 0.6f || fromMiddle.x > clearance || fromMiddle.y > clearance) placed = false;
+				const std::vector<Rect> rects = ChunkWalls(c);
+				const size_t firstProp = rects.size() - c.props.size();    // ChunkWalls puts the props' rectangles last
+				for (size_t i = 0; i < c.props.size(); ++i) {
+					const Prop &p = c.props[i];
+					const glm::vec2 cell = glm::floor(p.position / cellSize), middle = (cell + 0.5f) * cellSize;
+					++kinds[(int)p.kind];
+					if (p.kind == PropKind::GlassLily) {
+						++lilies;
+						if (c.zone != Zone::Overgrowth && !(x == 0 && z == 0)) zones = false;
+						glm::vec2 fromMiddle = glm::abs(p.position - middle);
+						float clearance = face - glassLilyRadius;
+						if (fromMiddle.x < 0.6f || fromMiddle.y < 0.6f || fromMiddle.x > clearance || fromMiddle.y > clearance) placed = false;
+						continue;
+					}
+					++others;
+					if (x == 0 && z == 0 && cell.x < showcaseCells && cell.y < showcaseCells) showcase = false;
+					if (PoolAt(c, (int)cell.x, (int)cell.y)) clear = false;
+					const Rect b = PropBounds(p);
+					if (glm::any(glm::lessThan(b.min, middle - face)) || glm::any(glm::greaterThan(b.max, middle + face))) placed = false;
+					for (size_t k = 0; k < rects.size(); ++k) {
+						const Rect &r = rects[k];
+						if (k == firstProp + i) continue;
+						if (b.min.x < r.max.x - 0.01f && r.min.x < b.max.x - 0.01f && b.min.y < r.max.y - 0.01f && r.min.y < b.max.y - 0.01f) clear = false;
+					}
+					if (StandsAgainstWall(p.kind)) {
+						// Its back, the footprint's -z edge, turned: 1 cm from the face of the wall behind it
+						const glm::vec2 forward(std::sin(p.yaw), std::cos(p.yaw));
+						const glm::vec2 back = p.position + forward * PropFootprint(p.kind).min.y;
+						const glm::ivec2 i2 = glm::ivec2(cell);
+						const glm::vec2 wallSide = glm::round(-forward);    // which edge of the cell is behind it
+						bool wall = false;
+						if (wallSide.x < 0.0f) wall = c.wallX[i2.y][i2.x];
+						if (wallSide.x > 0.0f) wall = c.wallX[i2.y][i2.x + 1];
+						if (wallSide.y < 0.0f) wall = c.wallZ[i2.y][i2.x];
+						if (wallSide.y > 0.0f) wall = c.wallZ[i2.y + 1][i2.x];
+						const float gap = face - glm::dot(back - middle, wallSide);
+						if (!wall || std::fabs(gap - 0.01f) > 1e-3f) againstWall = false;
+					} else {
+						for (int a = 0; a < 2; ++a) {
+							if (b.min[a] < middle[a] + 0.4f - 1e-4f && b.max[a] > middle[a] - 0.4f + 1e-4f) middleLines = false;
+						}
+					}
 				}
 			}
 		}
 	}
-	CHECK(props > 0);
+	CHECK(lilies > 0);
 	CHECK(zones);
 	CHECK(placed);
+	CHECK(clear);
+	CHECK(againstWall);
+	CHECK(middleLines);
+	CHECK(showcase);
+	for (int k = 0; k < propKindCount; ++k) CHECK(kinds[k] > 0);
+	std::cout << "Props in 1210 chunks of 10 seeds: " << lilies << " glass lilies and " << others << " others (";
+	const char *names[propKindCount] = { "lilies", "chairs", "desks", "filing cabinets", "wet floor signs", "traffic cones", "mop buckets",
+		"cardboard boxes", "water coolers", "vending machines", "televisions", "glowcaps" };
+	for (int k = 1; k < propKindCount; ++k) std::cout << kinds[k] << " " << names[k] << (k + 1 < propKindCount ? ", " : ")\n");
 }
 
 // Each part of the glass lily's mesh (the stem, and the glass) is closed, so a ray that goes into the glass comes out
@@ -467,8 +516,9 @@ static void TestGlassLily() {
 	CHECK(materials);
 }
 
-// The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front),
-// none is degenerate, and nothing lies outside the chunk, above the ceiling or below the pools' floors
+// The chunk's mesh: every triangle faces the way its normal says (counter-clockwise from the front; the props' round
+// parts are shaded smooth, so there only on the same side), none is degenerate, and nothing lies outside the chunk,
+// above the ceiling or below the pools' floors
 static void TestMesh() {
 	bool facing = true, inside = true;
 	size_t most = 0;
@@ -478,7 +528,8 @@ static void TestMesh() {
 			for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
 				const WorldVertex &a = mesh.vertices[mesh.indices[i]], &b = mesh.vertices[mesh.indices[i + 1]], &d = mesh.vertices[mesh.indices[i + 2]];
 				glm::vec3 n = glm::cross(b.position - a.position, d.position - a.position);
-				if (glm::length(n) < 1e-6f || glm::dot(glm::normalize(n), a.normal) < 0.999f) facing = false;
+				const bool smooth = a.material >= Painted - 0.5f;
+				if (glm::length(n) < 1e-7f || glm::dot(glm::normalize(n), a.normal) < (smooth ? 0.0f : 0.999f)) facing = false;
 			}
 			for (const WorldVertex &v : mesh.vertices) {
 				glm::vec3 p = v.position;
