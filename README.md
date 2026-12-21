@@ -35,6 +35,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | N | Noclip: fly through walls, floors and ceilings |
 | T | Teleport 1,000,000 m east |
 | G | A new maze, from a new random seed |
+| M | Sound off / on |
 | 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the specular layer, the bounced light alone, the light probes as balls coloured by the light they hold, the map (the maze from above, each chunk coloured by its zone), the creatures' skeletons over the final picture, then the final picture again |
 | Tab | Release or capture the mouse |
 | Esc | Quit |
@@ -53,10 +54,19 @@ The program finds its shaders and assets from the source folder, so it runs from
 | `--rt on\|off` | Start with ray tracing on (the default) or off |
 | `--screenshot file.png [--frames n]` | Draw n frames (1 if not given) in a hidden window, save the last one as a PNG file, and quit |
 | `--rt-compare file.png [--frames n]` | As `--screenshot`, without ambient occlusion and ray tracing; then trace and shade the same picture on the CPU, print how far it is from the GPU's, and save both side by side with their difference |
-| `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass, the ray tracer's time and speed and the light probes' update rate, and quit |
+| `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass, the ray tracer's time and speed, the light probes' update rate and the sound thread's load, and quit |
+| `--mute` | Start with the sound off |
+| `--sound-file file.wav` | With `--screenshot` or `--flight-test`: mix the sound of the frames drawn, in step with them, and save it as a WAV file |
 
 The window title shows the frames per second, how long each rendering pass takes on the GPU, and how long the ray tracer took on the CPU, at what resolution, and how many rays a second it traced.
 It also shows how many light probes were updated a second, and how many rays a second they traced.
+
+## Sound
+
+Every sound is made in code (`src/audio/synth.cpp`): the hum of the panels, their crackle when they fail, your footsteps on the damp carpet, the Hollow's breath and steps, a heartbeat that quickens as it comes nearer, a sting when it sees you and a boom when it strikes.
+They are placed in 3D, so the Hollow is heard from where it is.
+
+Music is optional and not included: put two tracks named `music_calm` and `music_tense` (`.mp3`, `.flac` or `.wav`) in `assets/audio/`, and the game cross-fades between them as the tension rises.
 
 ## Credits
 

@@ -35,6 +35,9 @@ add_executable(backrooms
 	src/anim/pose.cpp
 	src/app/camera.cpp
 	src/app/player.cpp
+	src/audio/audio.cpp
+	src/audio/soundscape.cpp
+	src/audio/synth.cpp
 	src/creatures/director.cpp
 	src/creatures/monster.cpp
 	src/creatures/moths.cpp
@@ -70,6 +73,7 @@ target_link_libraries(backrooms
 	${OPENGL_LIBRARY}
 	glfw
 	glad
+	miniaudio
 	Threads::Threads
 )
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

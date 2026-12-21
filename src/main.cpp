@@ -9,6 +9,8 @@
 #include <render/renderer.h>
 #include <anim/model.h>
 #include <app/camera.h>
+#include <audio/audio.h>
+#include <audio/soundscape.h>
 #include <app/player.h>
 #include <creatures/director.h>
 #include <creatures/monster.h>
@@ -47,6 +49,7 @@
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
+//   M                   sound off / on
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
 //                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
 //                       the map (the maze from above, chunks coloured by zone), the creatures' skeletons over the
@@ -71,6 +74,9 @@
 //                                        side by side with their difference
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
 //                                        fly 5 s more, in a hidden window and 1/60 s steps; print the slowest frame, quit
+//   --mute                               start with the sound off
+//   --sound-file file.wav                with --screenshot or --flight-test: mix the sound of the frames drawn, in step
+//                                        with them, and save it as a WAV file
 
 static GLFWwindow *window;
 static int windowWidth = 1280;
@@ -96,6 +102,9 @@ static bool KeyDown(int key) {
 // Keys that change the world wait for the main loop, which owns it
 static bool teleportPressed = false;
 static bool newSeedPressed = false;
+
+// The sound is off (key M)
+static bool muted = false;
 
 // What the renderer draws besides the maze: the flashlight (key F), ambient occlusion (key 1), bloom (key 2), and
 // which debug view (key 6)
@@ -252,6 +261,7 @@ int main(int argc, char **argv)
 	const char *screenshotFile = NULL;
 	int screenshotFrames = 1;
 	bool compareWithCpu = false;    // --rt-compare: the screenshot is a comparison
+	const char *soundFile = NULL;
 	for (int i = 1; i < argc; ++i)
 	{
 		std::string arg = argv[i];
@@ -310,11 +320,18 @@ int main(int argc, char **argv)
 		}
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
+		else if (arg == "--mute") muted = true;
+		else if (arg == "--sound-file" && i + 1 < argc) soundFile = argv[++i];
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--mute] [--sound-file file.wav]" << std::endl;
 			return 1;
 		}
+	}
+	if (soundFile != NULL && screenshotFile == NULL && !flight.on)
+	{
+		std::cerr << "--sound-file needs --screenshot or --flight-test, which draw in step with the sound" << std::endl;
+		return 1;
 	}
 
 	if (compareWithCpu)
@@ -362,7 +379,7 @@ int main(int argc, char **argv)
 	{
 		SetMouseCaptured(true);
 		std::cout << "Controls: W/S or Up/Down walk, Left/Right turn, A/D step sideways, mouse look, Shift run,\n"
-		             "          1 ambient occlusion, 2 bloom, F flashlight, N noclip, T teleport, G new maze, 6 debug view, Tab release or capture the mouse, Esc quit" << std::endl;
+		             "          1 ambient occlusion, 2 bloom, F flashlight, N noclip, T teleport, G new maze, M sound, 6 debug view, Tab release or capture the mouse, Esc quit" << std::endl;
 	}
 
 	// Load OpenGL functions, gladLoadGL returns the loaded version, 0 on error.
@@ -396,6 +413,17 @@ int main(int argc, char **argv)
 	const int tendrilMeshNumber = renderer->addSkinnedMesh(tendrilMesh.vertices, tendrilMesh.indices);
 	const int bloomBodyNumber = renderer->addSkinnedMesh(bloomBody.vertices, bloomBody.indices);
 	const int bloomEyeNumber = renderer->addSkinnedMesh(bloomEye.vertices, bloomEye.indices);
+
+	// The sound: from the speakers, unless the window is hidden. Then the flight test mixes it for a null device, which
+	// plays nothing but takes the mix in real time like the speakers, so that the mixing thread's load is measured;
+	// --sound-file mixes it in step with the frames, into a WAV file; and a screenshot has none.
+	std::unique_ptr<Audio> audio;
+	std::unique_ptr<Soundscape> soundscape;
+	if (!hidden || soundFile != NULL || flight.on)
+	{
+		audio.reset(new Audio(soundFile != NULL ? Audio::Output::Offline : hidden ? Audio::Output::Null : Audio::Output::Speakers));
+		soundscape.reset(new Soundscape(*audio, PROJECT_DIR "/assets/audio"));
+	}
 
 	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
 	std::unique_ptr<World> world(new World(seed));
@@ -609,6 +637,34 @@ int main(int argc, char **argv)
 		if (renderSettings.view == View::Map) renderer->renderMap(*world, camera, sceneFBO, width, height);
 		else renderer->render(*world, camera, simulatedTime, renderSettings, life, sceneFBO, width, height);
 
+		// The sound of the frame: the panels as the light grid has them (and the lighting pass drew them), the Hollow,
+		// the director, and the player's steps
+		if (soundscape)
+		{
+			SoundFrame sound;
+			sound.eye = camera.position;
+			sound.forward = camera.forward();
+			sound.stepPhase = player.bobPhase;
+			sound.onFoot = !player.noclip;
+			sound.running = glm::length(glm::vec2(player.velocity.x, player.velocity.z)) > 2.5f;
+			const LightGrid &grid = renderer->lightGrid();
+			sound.panels = grid.texels();
+			sound.gridSize = LightGrid::size;
+			sound.gridCorner = grid.corner();
+			sound.hollow = monster.present();
+			sound.hollowHead = glm::vec3(monster.position().x, 0.9f * Monster::height, monster.position().y);
+			sound.hollowChasing = monster.state() == Monster::State::Chase || monster.state() == Monster::State::Strike;
+			sound.hollowFootfalls = monster.footfalls();
+			sound.hollowLastFootfall = monster.lastFootfall();
+			sound.omen = director.phase() == Director::Phase::Omen;
+			sound.omenAt = director.eaterPosition();
+			sound.caught = director.phase() == Director::Phase::Caught;
+			sound.brightness = director.brightness();
+			soundscape->update(sound, deltaTime);
+			audio->setMasterVolume(muted ? 0.0f : 1.0f);
+			if (soundFile != NULL && !audio->mixToFile(soundFile, deltaTime)) exitCode = 1;
+		}
+
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
 		{
@@ -668,6 +724,7 @@ int main(int argc, char **argv)
 				          << "), on the CPU " << (flight.tracedFrames > 0 ? flight.tracedMs / flight.tracedFrames : 0.0) << " ms on average and "
 				          << flight.slowestTracedMs << " ms at most, "
 				          << (flight.tracedMs > 0.0 ? flight.rays / flight.tracedMs / 1000.0 : 0.0) << " million rays a second" << std::endl;
+				if (audio) std::cout << "Sound: the mixing thread was busy " << 100.0f * audio->load() << "% of the time" << std::endl;
 				if (renderSettings.gi)
 				{
 					const double probeSeconds = glfwGetTime() - flight.probesFrom;
@@ -718,7 +775,9 @@ int main(int argc, char **argv)
 	} // Check if the ESC key was pressed or the window was closed
 	while (!glfwWindowShouldClose(window));
 
-	// Clean up: the maze and the renderer first, while their GPU objects can still be freed
+	// Clean up: the sound first, and the maze and the renderer while their GPU objects can still be freed
+	soundscape.reset();
+	audio.reset();
 	world.reset();
 	renderer.reset();
 	glDeleteFramebuffers(1, &sceneFBO);    // deleting 0 does nothing, so this is fine without a screenshot
@@ -758,6 +817,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	}
 	if (key == GLFW_KEY_F && action == GLFW_PRESS) renderSettings.flashlight = !renderSettings.flashlight;
 	if (key == GLFW_KEY_N && action == GLFW_PRESS) player.noclip = !player.noclip;
+	if (key == GLFW_KEY_M && action == GLFW_PRESS)
+	{
+		muted = !muted;
+		std::cout << "Sound: " << (muted ? "off" : "on") << std::endl;
+	}
 	if (key == GLFW_KEY_T && action == GLFW_PRESS) teleportPressed = true;
 	if (key == GLFW_KEY_G && action == GLFW_PRESS) newSeedPressed = true;
 	if (key == GLFW_KEY_6 && action == GLFW_PRESS)

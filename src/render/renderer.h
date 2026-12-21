@@ -99,6 +99,8 @@ public:
 	Specular &specular() { return specular_; }
 	// The light probes, which count their updates and rays
 	const ProbeField &probes() const { return probes_; }
+	// The light grid as the last frame drew it: each nearby cell's panel and how brightly it shone (for the sound)
+	const LightGrid &lightGrid() const { return lightGrid_; }
 
 	// The last frame's lit picture in HDR, before bloom and tone mapping: width x height pixels, rows from the bottom
 	void readHdr(std::vector<glm::vec3> &pixels) const;
