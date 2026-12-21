@@ -1,0 +1,7 @@
+monster.glb is "Zombie" by Quaternius (https://quaternius.com), unchanged.
+Page: https://poly.pizza/m/VlXjG0N8Eg ("Public Domain (CC0)")
+File: https://static.poly.pizza/c4002f69-6979-42e8-ad6e-2f4e14fc3a9d.glb, downloaded on 21 December 2026
+SHA-256: 3afd2837b117f264afd037a350759b96d6f837fc9b381cca35cf6796b4bab09d
+
+Licence: CC0 1.0 Universal, a public domain dedication.
+https://creativecommons.org/publicdomain/zero/1.0/

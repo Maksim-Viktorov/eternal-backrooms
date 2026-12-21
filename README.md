@@ -68,6 +68,8 @@ Textures, all CC0 (public domain) from [ambientCG](https://ambientcg.com), prepa
 
 The wallpaper, the pool tiles and the light panels are generated in code.
 
+The monster is "Zombie" by [Quaternius](https://quaternius.com), CC0 (public domain), from [Poly Pizza](https://poly.pizza/m/VlXjG0N8Eg): `assets/models/monster.glb`, unchanged (see `assets/models/monster_licence.txt`).
+
 Libraries, in `external/`, from the course's lab template:
 
 - [GLFW](https://www.glfw.org) 3.1.2 (zlib licence): window and input.
