@@ -9,6 +9,8 @@
 #include <world/chunk_mesh.h>
 #include <world/props.h>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -79,8 +81,42 @@ static glm::vec3 RandomDirection(std::mt19937 &random) {
 	}
 }
 
+// Random rays from round the unit cube: the BVH's nearest hit is the one a test of every triangle finds
+static void CompareWithBruteForce(const Bvh &bvh, const std::vector<glm::vec3> &positions, const std::vector<uint32_t> &indices,
+	std::mt19937 &random, const char *what) {
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	int rays = 0, hits = 0, wrong = 0;
+	for (int i = 0; i < 20000; ++i) {
+		glm::vec3 origin = glm::vec3(unit(random), unit(random), unit(random)) * 1.6f - 0.3f;
+		Ray ray = MakeRay(origin, RandomDirection(random));
+		if (i % 10 == 0) ray = MakeRay(origin, glm::vec3(0.0f, i % 20 == 0 ? 1.0f : -1.0f, 0.0f));    // along an axis
+		float tMax = 10.0f;
+		Bvh::Hit hit;
+		bool found = bvh.intersect(ray, 0.0f, tMax, hit);
+
+		float bestT = 10.0f;
+		bool bruteFound = false;
+		for (size_t k = 0; k < indices.size(); k += 3) {
+			glm::vec3 a = positions[indices[k]], b = positions[indices[k + 1]], c = positions[indices[k + 2]];
+			float t, u, v;
+			if (HitsTriangle(ray, a, b - a, c - a, t, u, v) && t >= 0.0f && t < bestT) {
+				bestT = t;
+				bruteFound = true;
+			}
+		}
+		++rays;
+		if (found) ++hits;
+		if (found != bruteFound || (found && std::fabs(hit.t - bestT) > 1e-6f)) ++wrong;
+	}
+	std::cout << what << bvh.nodeCount() << " boxes, " << bvh.depth() << " levels; " << hits << " of " << rays
+		<< " random rays hit, " << wrong << " differ from testing every triangle" << std::endl;
+	CHECK(hits > rays / 10);
+	CHECK(wrong == 0);
+}
+
 // The BVH finds the same nearest triangle as testing every triangle, on random rays through a soup of random
-// triangles and a grid of flat, axis-aligned squares (whose boxes have no thickness at all)
+// triangles and a grid of flat, axis-aligned squares (whose boxes have no thickness at all); and so it does again
+// once the corners have moved and the boxes have been refitted
 static void TestBvhMatchesBruteForce() {
 	std::mt19937 random(5);
 	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
@@ -106,34 +142,16 @@ static void TestBvhMatchesBruteForce() {
 	}
 	Bvh bvh;
 	bvh.build(positions, indices);
+	CompareWithBruteForce(bvh, positions, indices, random, "BVH: ");
 
-	int rays = 0, hits = 0, wrong = 0;
-	for (int i = 0; i < 20000; ++i) {
-		glm::vec3 origin = glm::vec3(unit(random), unit(random), unit(random)) * 1.6f - 0.3f;
-		Ray ray = MakeRay(origin, RandomDirection(random));
-		if (i % 10 == 0) ray = MakeRay(origin, glm::vec3(0.0f, i % 20 == 0 ? 1.0f : -1.0f, 0.0f));    // along an axis
-		float tMax = 10.0f;
-		Bvh::Hit hit;
-		bool found = bvh.intersect(ray, 0.0f, tMax, hit);
-
-		float bestT = 10.0f;
-		bool bruteFound = false;
-		for (size_t k = 0; k < indices.size(); k += 3) {
-			glm::vec3 a = positions[indices[k]], b = positions[indices[k + 1]], c = positions[indices[k + 2]];
-			float t, u, v;
-			if (HitsTriangle(ray, a, b - a, c - a, t, u, v) && t >= 0.0f && t < bestT) {
-				bestT = t;
-				bruteFound = true;
-			}
-		}
-		++rays;
-		if (found) ++hits;
-		if (found != bruteFound || (found && std::fabs(hit.t - bestT) > 1e-6f)) ++wrong;
+	// Every corner moved, as a skeleton would move them (a twist about the vertical and a wave), and the boxes refitted
+	for (glm::vec3 &q : positions) {
+		const float turn = 0.6f * q.y, c = std::cos(turn), s = std::sin(turn);
+		const glm::vec3 r = q - glm::vec3(0.5f, 0.0f, 0.5f);
+		q = glm::vec3(0.5f + c * r.x - s * r.z, q.y + 0.1f * std::sin(6.0f * q.x), 0.5f + s * r.x + c * r.z);
 	}
-	std::cout << "BVH: " << bvh.nodeCount() << " boxes, " << bvh.depth() << " levels; " << hits << " of " << rays
-		<< " random rays hit, " << wrong << " differ from testing every triangle" << std::endl;
-	CHECK(hits > rays / 10);
-	CHECK(wrong == 0);
+	bvh.refit(positions, indices);
+	CompareWithBruteForce(bvh, positions, indices, random, "BVH refitted after the corners moved: ");
 }
 
 // The maze round one chunk, as the ray tracer sees it and as the GPU draws it: 4 x 4 chunks, from 2 chunks before
@@ -385,11 +403,94 @@ static void TestTraceMatchesMeshes() {
 	for (int m = 0; m < materialCount; ++m) CHECK(perMaterial[m] > 0 || m == Creature);    // creatures are not part of the maze
 }
 
+// A creature in the maze: a skinned box, its top half following a second joint that leans it over, skinned on the CPU
+// (TracedSkin::pose) and stood in the middle of a cell. The skinned corners are where the joints take them; rays
+// from round about meet it, or the maze, exactly where testing all of the block's triangles and the creature's finds;
+// and it casts no shadow.
+static void TestCreature() {
+	std::vector<SkinnedVertex> vertices;
+	std::vector<uint32_t> indices;
+	const glm::vec3 lo(-0.2f, 0.0f, -0.2f), hi(0.2f, 1.6f, 0.2f);
+	for (int i = 0; i < 8; ++i) {
+		SkinnedVertex v = {};
+		v.position = glm::vec3(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);
+		v.normal = glm::normalize(v.position - glm::vec3(0.0f, 0.8f, 0.0f));
+		v.uv = glm::vec2(0.25f, 0.75f);
+		v.joints[0] = (i & 2) ? 1 : 0;    // the top four follow joint 1
+		v.weights = glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+		vertices.push_back(v);
+	}
+	// The six faces, counter-clockwise from outside
+	const uint32_t faces[6][4] = { { 0, 4, 6, 2 }, { 1, 3, 7, 5 }, { 0, 1, 5, 4 }, { 2, 6, 7, 3 }, { 0, 2, 3, 1 }, { 4, 5, 7, 6 } };
+	for (const auto &f : faces) {
+		for (uint32_t k : { 0, 1, 2, 0, 2, 3 }) indices.push_back(f[k]);
+	}
+	const TracedSkin skin(vertices, indices);
+
+	Block b;
+	BuildBlock(3, { 2, -1 }, b);
+	const glm::vec3 middle(1.25f, 0.0f, 1.25f);    // of cell (0, 0), in chunk (2, -1)
+	const glm::vec3 lean(0.3f, 0.0f, 0.1f);
+	const glm::mat4 model = glm::rotate(glm::translate(glm::mat4(1.0f), middle), 0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
+	const std::vector<glm::mat4> skinning = { glm::mat4(1.0f), glm::translate(glm::mat4(1.0f), lean) };
+	const std::shared_ptr<const TracedMesh> creature = skin.pose(model, skinning, Creature);
+	bool corners = true;
+	for (int i = 0; i < 8; ++i) {
+		const glm::vec3 expected = glm::vec3(model * glm::vec4(vertices[i].position + ((i & 2) ? lean : glm::vec3(0.0f)), 1.0f));
+		if (glm::length(creature->positions[i] - expected) > 1e-5f) corners = false;
+	}
+	CHECK(corners);
+	b.scene.creatures.push_back(creature);
+
+	std::mt19937 random(11);
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	int rays = 0, onCreature = 0, wrong = 0, shadowed = 0;
+	for (int i = 0; i < 4000; ++i) {
+		// From outside it (inside, a ray straight down would meet its bottom and the floor at once)
+		const float around = 6.2831853f * unit(random), away = 0.7f + 0.4f * unit(random);
+		const glm::vec3 origin = middle + glm::vec3(away * std::cos(around), 0.2f + 2.3f * unit(random), away * std::sin(around));
+		const glm::vec3 target = middle + glm::vec3(0.3f * unit(random) - 0.15f, 1.8f * unit(random), 0.3f * unit(random) - 0.15f);
+		const Ray ray = MakeRay(origin, glm::normalize(target - origin));
+		// What a test of every triangle finds: the block's, and the creature's
+		float t = 100.0f;
+		Bvh::Hit mazeHit;
+		b.everything.intersect(ray, 0.0f, t, mazeHit);
+		bool creatureNearest = false;
+		for (size_t k = 0; k < creature->indices.size(); k += 3) {
+			const glm::vec3 a = creature->positions[creature->indices[k]], e1 = creature->positions[creature->indices[k + 1]] - a,
+				e2 = creature->positions[creature->indices[k + 2]] - a;
+			float tc, u, v;
+			if (HitsTriangle(ray, a, e1, e2, tc, u, v) && tc >= 0.0f && tc < t) {
+				t = tc;
+				creatureNearest = true;
+			}
+		}
+		Hit hit;
+		const bool found = Trace(b.scene, ray, 0.0f, 100.0f, hit);
+		++rays;
+		if (creatureNearest) ++onCreature;
+		if (!found || std::fabs(hit.t - t) > 1e-4f || (hit.material == Creature) != creatureNearest) ++wrong;
+		if (creatureNearest && hit.material == Creature && glm::length(hit.uv - glm::vec2(0.25f, 0.75f)) > 1e-5f) ++wrong;
+		// A shadow ray from the origin to just past the creature: blocked by the creature alone, it is not
+		if (creatureNearest) {
+			float tShadow = t + 0.05f;
+			const bool mazeBlocks = b.opaque.intersect(ray, 0.0f, tShadow, mazeHit);
+			if (Blocked(b.scene, origin, origin + ray.direction * (t + 0.05f)) != mazeBlocks) ++shadowed;
+		}
+	}
+	std::cout << "A creature: " << onCreature << " of " << rays << " rays from round it meet it first, " << wrong
+		<< " differ from testing every triangle; " << shadowed << " shadow rays see it" << std::endl;
+	CHECK(onCreature > rays / 4);
+	CHECK(wrong == 0);
+	CHECK(shadowed == 0);
+}
+
 int main() {
 	TestJobPoolRunsEverything();
 	TestJobPoolPriority();
 	TestBvhMatchesBruteForce();
 	TestTraceMatchesMeshes();
+	TestCreature();
 	if (failures == 0) std::cout << "All ray tracing tests passed" << std::endl;
 	return failures == 0 ? 0 : 1;
 }

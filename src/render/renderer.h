@@ -150,6 +150,7 @@ private:
 	GLuint ballVertexArray_ = 0, ballBuffers_[2] = {};
 	GLsizei ballIndices_ = 0;
 	std::vector<SkinnedMesh> skinnedMeshes_;
+	std::vector<TracedSkin> tracedSkins_;    // the same meshes, for the ray tracer
 
 	struct {
 		GLuint id = 0;

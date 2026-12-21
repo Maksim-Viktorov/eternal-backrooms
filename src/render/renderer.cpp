@@ -308,6 +308,7 @@ int Renderer::addSkinnedMesh(const std::vector<SkinnedVertex> &vertices, const s
 	glBindVertexArray(0);
 	mesh.indexCount = (GLsizei)indices.size();
 	skinnedMeshes_.push_back(mesh);
+	tracedSkins_.emplace_back(vertices, indices);
 	return (int)skinnedMeshes_.size() - 1;
 }
 
@@ -441,6 +442,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	const ChunkCoord origin = world.origin();
 	scene.build(gridCorner, [&](glm::ivec2 chunk) { return world.layoutAt(ChunkCoord{ origin.x + chunk.x, origin.z + chunk.y }); },
 		lightGrid_.texels());
+	for (const SkinnedInstance &s : skinned) scene.creatures.push_back(tracedSkins_[s.mesh].pose(s.model, s.skinning, s.material));
 	scene.panelLight = panelLight;
 	scene.bounceLight = bounceLight;
 	scene.flashlightLight = flashlight;

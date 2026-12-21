@@ -1,5 +1,6 @@
 #pragma once
 
+#include <anim/model.h>
 #include <rt/bvh.h>
 #include <world/chunk.h>
 #include <world/props.h>
@@ -31,7 +32,22 @@ struct TracedMesh {
 	std::vector<uint32_t> indices;     // three per triangle
 	std::vector<uint8_t> materials;    // one per triangle
 
+	TracedMesh() = default;
 	explicit TracedMesh(const PropMesh &prop);
+};
+
+// A skinned mesh as the ray tracer needs it: its vertices in the bind pose, with their joints and weights, and a BVH
+// built over them once, which each pose only refits (Bvh::refit)
+class TracedSkin {
+public:
+	TracedSkin(const std::vector<SkinnedVertex> &vertices, const std::vector<uint32_t> &indices);
+
+	// The mesh in a pose, measured from the origin: skinned on the CPU as shaders/skinned.vert skins it on the GPU
+	std::shared_ptr<const TracedMesh> pose(const glm::mat4 &model, const std::vector<glm::mat4> &skinning, int material) const;
+
+private:
+	std::vector<SkinnedVertex> vertices_;
+	TracedMesh bind_;    // in the bind pose
 };
 
 // A traced mesh for every kind of prop, in the order of PropKind
@@ -76,6 +92,9 @@ public:
 	std::vector<Puddle> puddles;          // their centres measured from the origin
 	std::vector<SceneProp> props;         // sorted by cell
 	std::vector<std::shared_ptr<const TracedMesh>> propMeshes;    // one for each PropKind (MakePropMeshes)
+	// The creatures as they stand this frame (TracedSkin::pose), which are not kept in the cells: every ray tests
+	// them first. They cast no shadows, as on the GPU, where only the flashlight's shadow map holds them.
+	std::vector<std::shared_ptr<const TracedMesh>> creatures;
 
 	// The lights, as the renderer sets them (see render/renderer.cpp)
 	glm::vec3 panelLight = glm::vec3(0.0f);       // a panel's radiance at full brightness
@@ -99,7 +118,8 @@ public:
 	// Fill the grid around corner + size / 2 from the chunks' layouts. layoutAt gives the layout of a chunk
 	// (counted from the origin chunk), or NULL if it is not loaded. lightTexels, if not NULL, are the light grid's
 	// texels for the same cells (render/light_grid.h): each panel's brightness, whether it has a shadow map, and the
-	// bounced light. Without them every panel that works shines fully, and there is no bounced light.
+	// bounced light. Without them every panel that works shines fully, and there is no bounced light. It takes away
+	// the last frame's creatures.
 	void build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm::ivec2 chunk)> &layoutAt,
 		const glm::vec4 *lightTexels);
 };

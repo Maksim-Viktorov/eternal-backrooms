@@ -135,8 +135,9 @@ static const Pose poses[] = {
 	{ "dark",   -128.75f, 1.25f, -90.0f, -5.0f },  // in a corridor of dead panels in the Dark Sector, in chunk (-4, 0)
 	{ "pillars", -33.75f, 8.75f, 90.0f, -10.0f },  // in the Pillar Hall next to the spawn chunk, in chunk (-1, 0)
 	{ "props",   36.25f, 2.0f,  160.0f, -12.0f },  // cardboard boxes and a vending machine in chunk (0, 0)
-	{ "hollow",   8.0f,  3.75f, -90.0f, -4.0f, true, 3.2f, 3.75f, -90.0f },   // the Hollow in the showcase room, its back
-	                                                                            // to the player, facing the west wall's mirror
+	{ "hollow",   7.5f,  2.8f, -102.0f, -4.0f, true, 2.5f, 4.3f, -90.0f },    // the Hollow in the showcase room, its back
+	                                                                            // to the player, facing the west wall's
+	                                                                            // mirror, with its reflection beside it
 };
 
 static const Pose *FindPose(const std::string &name) {

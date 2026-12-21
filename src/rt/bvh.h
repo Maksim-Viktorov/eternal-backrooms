@@ -43,6 +43,11 @@ public:
 	// Build over the triangles of a mesh: three indices into positions per triangle
 	void build(const std::vector<glm::vec3> &positions, const std::vector<uint32_t> &indices);
 
+	// The same triangles with their corners moved, as a skeleton moves a skinned mesh: new boxes round the same tree,
+	// from the leaves up. Much cheaper than building it again, and nearly as fast to trace while the triangles stay
+	// near the ones they were built with.
+	void refit(const std::vector<glm::vec3> &positions, const std::vector<uint32_t> &indices);
+
 	// The nearest triangle the ray meets with t in [tMin, tMax). On a hit, tMax becomes its t.
 	bool intersect(const Ray &ray, float tMin, float &tMax, Hit &hit) const;
 

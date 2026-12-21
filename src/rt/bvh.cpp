@@ -76,6 +76,34 @@ void Bvh::build(const std::vector<glm::vec3> &positions, const std::vector<uint3
 	}
 }
 
+void Bvh::refit(const std::vector<glm::vec3> &positions, const std::vector<uint32_t> &indices) {
+	for (size_t i = 0; i < triangle_.size(); ++i) {
+		const uint32_t t = triangle_[i];
+		const glm::vec3 a = positions[indices[3 * t]], b = positions[indices[3 * t + 1]], c = positions[indices[3 * t + 2]];
+		a_[i] = a;
+		edge1_[i] = b - a;
+		edge2_[i] = c - a;
+	}
+	// Both children of a node come after it, so going backwards meets every child before its parent
+	for (size_t k = nodes_.size(); k-- > 0;) {
+		Node &node = nodes_[k];
+		if (node.count > 0) {
+			glm::vec3 lo(infinity), hi(-infinity);
+			for (uint32_t i = node.first; i < node.first + node.count; ++i) {
+				const glm::vec3 a = a_[i], b = a + edge1_[i], c = a + edge2_[i];
+				lo = glm::min(lo, glm::min(a, glm::min(b, c)));
+				hi = glm::max(hi, glm::max(a, glm::max(b, c)));
+			}
+			node.lo = lo;
+			node.hi = hi;
+		} else {
+			const Node &first = nodes_[k + 1], &second = nodes_[node.first];
+			node.lo = glm::min(first.lo, second.lo);
+			node.hi = glm::max(first.hi, second.hi);
+		}
+	}
+}
+
 void Bvh::split(uint32_t node, uint32_t begin, uint32_t end, int depth, std::vector<glm::vec3> &centres,
 	std::vector<glm::vec3> &los, std::vector<glm::vec3> &his) {
 	depth_ = std::max(depth_, depth);

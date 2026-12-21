@@ -17,6 +17,33 @@ TracedMesh::TracedMesh(const PropMesh &prop) {
 	bvh.build(positions, indices);
 }
 
+TracedSkin::TracedSkin(const std::vector<SkinnedVertex> &vertices, const std::vector<uint32_t> &indices) : vertices_(vertices) {
+	for (const SkinnedVertex &v : vertices) {
+		bind_.positions.push_back(v.position);
+		bind_.normals.push_back(v.normal);
+		bind_.uvs.push_back(v.uv);
+	}
+	bind_.indices = indices;
+	bind_.materials.assign(indices.size() / 3, 0);
+	bind_.bvh.build(bind_.positions, bind_.indices);
+}
+
+std::shared_ptr<const TracedMesh> TracedSkin::pose(const glm::mat4 &model, const std::vector<glm::mat4> &skinning, int material) const {
+	std::shared_ptr<TracedMesh> mesh = std::make_shared<TracedMesh>(bind_);
+	for (size_t i = 0; i < vertices_.size(); ++i) {
+		const SkinnedVertex &v = vertices_[i];
+		glm::mat4 skin(0.0f);
+		for (int k = 0; k < 4; ++k) {
+			if (v.weights[k] > 0.0f && v.joints[k] < skinning.size()) skin += v.weights[k] * skinning[v.joints[k]];
+		}
+		mesh->positions[i] = glm::vec3(model * skin * glm::vec4(v.position, 1.0f));
+		mesh->normals[i] = glm::normalize(glm::mat3(model) * glm::mat3(skin) * v.normal);
+	}
+	std::fill(mesh->materials.begin(), mesh->materials.end(), (uint8_t)material);
+	mesh->bvh.refit(mesh->positions, mesh->indices);
+	return mesh;
+}
+
 std::vector<std::shared_ptr<const TracedMesh>> MakePropMeshes() {
 	std::vector<std::shared_ptr<const TracedMesh>> meshes;
 	for (int k = 0; k < propKindCount; ++k) meshes.push_back(std::make_shared<const TracedMesh>(PropMeshOf((PropKind)k)));
@@ -34,6 +61,7 @@ void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm
 	}
 	puddles.clear();
 	props.clear();
+	creatures.clear();
 	struct Found {
 		int cell;
 		SceneProp prop;
