@@ -53,12 +53,13 @@ inline bool operator==(const Puddle &a, const Puddle &b) {
 	return a.cell == b.cell && a.centre == b.centre && a.halfSize == b.halfSize && a.angle == b.angle;
 }
 
-// Things that stand in the maze; their meshes are made in world/props.cpp
+// Things that stand in the maze; their meshes are made in world/props.cpp, but for the living plants, the tendrils
+// that hang from the ceiling and the watcher blooms, which src/creatures/plants.h brings to life
 enum class PropKind : uint8_t {
 	GlassLily, OfficeChair, Desk, FilingCabinet, WetFloorSign, TrafficCone, MopBucket, CardboardBoxes, WaterCooler,
-	VendingMachine, CrtTelevision, Glowcaps
+	VendingMachine, CrtTelevision, Glowcaps, Tendril, WatcherBloom
 };
-const int propKindCount = 12;
+const int propKindCount = 14;
 struct Prop {
 	PropKind kind;
 	glm::vec2 position;    // where it stands on the floor, in metres from the chunk's corner

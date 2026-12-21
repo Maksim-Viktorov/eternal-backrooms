@@ -12,6 +12,7 @@
 #include <app/player.h>
 #include <creatures/director.h>
 #include <creatures/monster.h>
+#include <creatures/plants.h>
 #include <world/hash.h>
 #include <world/world.h>
 
@@ -135,6 +136,7 @@ static const Pose poses[] = {
 	{ "dark",   -128.75f, 1.25f, -90.0f, -5.0f },  // in a corridor of dead panels in the Dark Sector, in chunk (-4, 0)
 	{ "pillars", -33.75f, 8.75f, 90.0f, -10.0f },  // in the Pillar Hall next to the spawn chunk, in chunk (-1, 0)
 	{ "props",   36.25f, 2.0f,  160.0f, -12.0f },  // cardboard boxes and a vending machine in chunk (0, 0)
+	{ "plants",  56.25f, -231.25f, -122.0f, 8.0f },   // a watcher bloom and tendrils in the Overgrowth, in chunk (1, -6)
 	{ "hollow",   7.5f,  2.8f, -102.0f, -4.0f, true, 2.5f, 4.3f, -90.0f },    // the Hollow in the showcase room, its back
 	                                                                            // to the player, facing the west wall's
 	                                                                            // mirror, with its reflection beside it
@@ -384,6 +386,13 @@ int main(int argc, char **argv)
 	Director::Phase lastPhase = Director::Phase::Quiet;
 	std::mt19937_64 wakeRandom(seed);    // where the player wakes after being caught
 
+	// The living plants, and their meshes, which the renderer holds
+	Plants plants;
+	const PlantMesh tendrilMesh = Tendril::MakeMesh(), bloomBody = WatcherBloom::MakeBody(), bloomEye = WatcherBloom::MakeEye();
+	const int tendrilMeshNumber = renderer->addSkinnedMesh(tendrilMesh.vertices, tendrilMesh.indices);
+	const int bloomBodyNumber = renderer->addSkinnedMesh(bloomBody.vertices, bloomBody.indices);
+	const int bloomEyeNumber = renderer->addSkinnedMesh(bloomEye.vertices, bloomEye.indices);
+
 	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
 	std::unique_ptr<World> world(new World(seed));
 	const Maze maze([&](glm::ivec2 chunk) { return world->layoutAt(ChunkCoord{ world->origin().x + chunk.x, world->origin().z + chunk.y }); });
@@ -570,6 +579,19 @@ int main(int argc, char **argv)
 		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
 		Life life;
 		if (monster.present()) life.skinned.push_back(SkinnedInstance{ Renderer::monsterMesh, monster.modelMatrix(), monster.skinning(), Creature });
+		plants.update(maze, player.position, simulatedTime, deltaTime);
+		for (const Plants::Posed &p : plants.posed())
+		{
+			if (p.kind == PropKind::Tendril)
+			{
+				life.skinned.push_back(SkinnedInstance{ tendrilMeshNumber, p.model, p.skinning, Stem });
+			}
+			else
+			{
+				life.skinned.push_back(SkinnedInstance{ bloomBodyNumber, p.model, p.skinning, Painted });
+				life.skinned.push_back(SkinnedInstance{ bloomEyeNumber, p.model, p.skinning, Glowing });
+			}
+		}
 		life.eaterPosition = director.eaterPosition();
 		life.eaterReach = director.eaterReach();
 		renderSettings.brightness = director.brightness();

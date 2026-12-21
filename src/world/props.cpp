@@ -88,12 +88,14 @@ glm::vec3 PaintColour(Paint paint) {
 		glm::vec3(0.06f, 0.06f, 0.06f),    // black plastic
 		glm::vec3(0.45f, 0.95f, 0.85f),    // glowing cyan
 		glm::vec3(1.00f, 0.86f, 0.62f),    // glowing warm white
+		glm::vec3(0.20f, 0.42f, 0.14f),    // leaf green
+		glm::vec3(0.46f, 0.20f, 0.58f),    // petal violet
 	};
 	return colours[paint];
 }
 
 glm::vec2 PaintUV(Paint paint) {
-	return (glm::vec2((float)(paint % 4), (float)(paint / 4)) + 0.5f) / 4.0f;
+	return (glm::vec2((float)(paint % paletteColumns), (float)(paint / paletteColumns)) + 0.5f) / glm::vec2(paletteColumns, paletteRows);
 }
 
 namespace {
@@ -277,6 +279,7 @@ const PropMesh &PropMeshOf(PropKind kind) {
 			case PropKind::VendingMachine: MakeVendingMachine(p.mesh); break;
 			case PropKind::CrtTelevision: MakeCrtTelevision(p.mesh); break;
 			case PropKind::Glowcaps: MakeGlowcaps(p.mesh); break;
+			case PropKind::Tendril: case PropKind::WatcherBloom: break;    // living: src/creatures/plants.h
 			}
 			// 1 mm off the floor, so that no face lies in the floor's plane, where neither the GPU nor the ray tracer
 			// could tell which of the two is in front
@@ -303,6 +306,8 @@ Rect PropFootprint(PropKind kind) {
 	case PropKind::VendingMachine: return rect(-0.42f, -0.3f, 0.42f, 0.29f);
 	case PropKind::CrtTelevision: return rect(-0.25f, -0.32f, 0.25f, 0.33f);
 	case PropKind::Glowcaps: return rect(-0.18f, -0.18f, 0.18f, 0.18f);
+	case PropKind::Tendril: return rect(-0.12f, -0.12f, 0.12f, 0.12f);    // under it: nobody walks through it
+	case PropKind::WatcherBloom: return rect(-0.15f, -0.15f, 0.15f, 0.15f);
 	}
 	return rect(0.0f, 0.0f, 0.0f, 0.0f);
 }

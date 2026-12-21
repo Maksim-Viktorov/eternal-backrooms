@@ -6,12 +6,15 @@
 #include <anim/model.h>
 #include <creatures/director.h>
 #include <creatures/monster.h>
+#include <creatures/plants.h>
 #include <world/chunk.h>
 #include <world/hash.h>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -343,6 +346,104 @@ static void TestDirector(const SkinnedModel &model, const Maze &maze) {
 	          << " s; the next omen in " << director.timeToNext() << " s" << std::endl;
 }
 
+// A mesh skinned on the CPU, as shaders/skinned.vert skins it
+static std::vector<glm::vec3> Skin(const PlantMesh &mesh, const std::vector<glm::mat4> &skinning) {
+	std::vector<glm::vec3> positions;
+	for (const SkinnedVertex &v : mesh.vertices) {
+		glm::mat4 skin(0.0f);
+		for (int k = 0; k < 4; ++k) skin += v.weights[k] * skinning[v.joints[k]];
+		positions.push_back(glm::vec3(skin * glm::vec4(v.position, 1.0f)));
+	}
+	return positions;
+}
+
+// A tendril reaches for targets all round below it, as the game has it reach, 8 sweeps of CCD a frame: never bending
+// more than maxBend at a joint, its bones keeping their length; it gets its tip to within 1 cm of the targets that are
+// plainly within its reach (0.8 m to 1 m from the root, and within 50 degrees of straight down: bent as it may be only
+// 24 degrees at each of its 10 joints, it cannot curl its tip nearer than about 0.6 m, and between that and 0.8 m
+// it only just can); and skinned, its mesh keeps every ring at least 95% as wide as it is hanging straight, so it
+// bends without collapsing
+static void TestTendril() {
+	std::mt19937 random(7);
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	const PlantMesh mesh = Tendril::MakeMesh();
+	const int rings = Tendril::bones * Tendril::ringsPerBone;
+	auto widths = [&](const std::vector<glm::vec3> &positions) {
+		std::vector<float> w;
+		for (int j = 0; j < rings; ++j) {
+			glm::vec3 middle(0.0f);
+			for (int a = 0; a < Tendril::sides; ++a) middle += positions[j * Tendril::sides + a] / (float)Tendril::sides;
+			float width = 0.0f;
+			for (int a = 0; a < Tendril::sides; ++a) width += glm::length(positions[j * Tendril::sides + a] - middle) / Tendril::sides;
+			w.push_back(width);
+		}
+		return w;
+	};
+	Tendril tendril;
+	const std::vector<float> straight = widths(Skin(mesh, tendril.skinning()));
+	float worstBend = 0.0f, worstLength = 0.0f, narrowest = 1.0f, mostBent = 0.0f;
+	int plain = 0, reached = 0;
+	for (int i = 0; i < 800; ++i) {
+		const float distance = 0.2f + 1.3f * unit(random), away = 1.4f * unit(random), around = 6.2831853f * unit(random);
+		const glm::vec3 target = distance * glm::vec3(std::sin(away) * std::cos(around), -std::cos(away), std::sin(away) * std::sin(around));
+		for (int frame = 0; frame < 30; ++frame) tendril.reach(target, 8);
+		float bent = 0.0f;
+		for (int b = 0; b < Tendril::bones; ++b) {
+			const glm::vec3 above = b == 0 ? glm::vec3(0.0f, -1.0f, 0.0f) : tendril.direction(b - 1);
+			const float bend = std::acos(glm::clamp(glm::dot(above, tendril.direction(b)), -1.0f, 1.0f));
+			worstBend = std::max(worstBend, bend);
+			bent += bend;
+			worstLength = std::max(worstLength, std::fabs(glm::length(tendril.joint(b + 1) - tendril.joint(b)) - Tendril::boneLength));
+		}
+		mostBent = std::max(mostBent, bent);
+		if (distance >= 0.8f && distance <= 1.0f && away <= 0.87f) {
+			++plain;
+			if (glm::length(tendril.joint(Tendril::bones) - target) < 0.01f) ++reached;
+		}
+		const std::vector<float> w = widths(Skin(mesh, tendril.skinning()));
+		for (int j = 0; j < rings; ++j) narrowest = std::min(narrowest, w[j] / straight[j]);
+	}
+	std::cout << "Tendril: the sharpest bend at a joint " << glm::degrees(worstBend) << " degrees (at most "
+	          << glm::degrees(Tendril::maxBend) << "), " << glm::degrees(mostBent) << " in all along the chain; bones "
+	          << worstLength * 1000.0f << " mm off their length at worst; " << reached << " of " << plain
+	          << " targets plainly within reach reached; the narrowest ring " << 100.0f * narrowest << "% of its width" << std::endl;
+	CHECK(worstBend <= Tendril::maxBend + 1e-3f);
+	CHECK(worstLength < 1e-4f);
+	CHECK(plain > 50 && reached == plain);
+	CHECK(narrowest >= 0.95f);
+}
+
+// A watcher bloom turns its eye to whoever it watches, wherever round it they stand: within 4 s its gaze points at them
+// to within 2 degrees, though in the first 0.1 s it turns no faster than turnRate. When it stops watching it hangs its
+// head.
+static void TestWatcherBloom() {
+	std::mt19937 random(3);
+	std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+	const float dt = 1.0f / 60.0f;
+	float worst = 0.0f, fastest = 0.0f;
+	for (int i = 0; i < 100; ++i) {
+		WatcherBloom bloom(6.2831853f * unit(random));
+		const float around = 6.2831853f * unit(random), distance = 1.5f + 6.5f * unit(random);
+		const glm::vec3 target(distance * std::sin(around), 1.2f + 0.7f * unit(random), distance * std::cos(around));
+		glm::vec3 gaze = bloom.gaze();
+		for (int frame = 0; frame < 240; ++frame) {
+			bloom.update(target, true, frame * dt, dt);
+			if (frame == 5) {
+				const glm::vec2 before = glm::normalize(glm::vec2(gaze.x, gaze.z)), after = glm::normalize(glm::vec2(bloom.gaze().x, bloom.gaze().z));
+				fastest = std::max(fastest, std::acos(glm::clamp(glm::dot(before, after), -1.0f, 1.0f)) / (6 * dt));
+			}
+		}
+		worst = std::max(worst, std::acos(glm::clamp(glm::dot(bloom.gaze(), glm::normalize(target - bloom.eye())), -1.0f, 1.0f)));
+		gaze = bloom.gaze();
+		for (int frame = 0; frame < 240; ++frame) bloom.update(target, false, 4.0f + frame * dt, dt);
+		CHECK(bloom.gaze().y < -0.5f);
+	}
+	std::cout << "Watcher bloom: its gaze within " << glm::degrees(worst) << " degrees of the watched after 4 s; turning at most "
+	          << fastest << " radians a second about the vertical" << std::endl;
+	CHECK(worst < glm::radians(2.0f));
+	CHECK(fastest <= WatcherBloom::turnRate * 1.01f);
+}
+
 int main() {
 	SkinnedModel model;
 	std::string error;
@@ -361,6 +462,8 @@ int main() {
 	TestHearing(model, maze);
 	TestWander(model, maze);
 	TestDirector(model, maze);
+	TestTendril();
+	TestWatcherBloom();
 
 	if (failures > 0) {
 		std::cerr << failures << " check(s) failed" << std::endl;

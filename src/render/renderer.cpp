@@ -88,12 +88,14 @@ static Image CreatureSkin(const SkinnedModel &model, int size) {
 	return image;
 }
 
-// The props' palette (world/props.h): 4 x 4 squares of flat colour
+// The props' palette (world/props.h): squares of flat colour, white where no colour is
 static Image Palette(int size) {
 	Image image = MakeSolid(size, glm::vec3(1.0f));
 	for (int y = 0; y < size; ++y) {
 		for (int x = 0; x < size; ++x) {
-			const glm::vec3 c = PaintColour((Paint)((y * 4 / size) * 4 + x * 4 / size));
+			const int paint = (y * paletteRows / size) * paletteColumns + x * paletteColumns / size;
+			if (paint >= paintCount) continue;
+			const glm::vec3 c = PaintColour((Paint)paint);
 			for (int k = 0; k < 3; ++k) image.pixels[((size_t)y * size + x) * 4 + k] = (uint8_t)std::lround(c[k] * 255.0f);
 		}
 	}

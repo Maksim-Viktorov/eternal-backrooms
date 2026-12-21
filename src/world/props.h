@@ -21,17 +21,20 @@ PropMesh MakeGlassLily();
 // The lily's footprint is within this many metres of where it stands
 const float glassLilyRadius = 0.16f;
 
-// The flat colours of the other props, from a palette: the Painted, Glossy and Glowing materials' textures are the
-// palette, 4 x 4 squares of colour, and each vertex's texture coordinates are the middle of its colour's square
+// The flat colours of the other props and the plants, from a palette: the Painted, Glossy and Glowing materials'
+// textures are the palette, 8 x 4 squares of colour, and each vertex's texture coordinates are the middle of its
+// colour's square
 enum Paint : uint8_t {
 	OffWhite, OfficeGrey, Charcoal, Beige, Cardboard, Wood, SafetyYellow, TrafficOrange,
 	SignalRed, WaterBlue, BucketBlue, ScreenBlue, Steel, BlackPlastic, GlowCyan, GlowWarm,
+	LeafGreen, PetalViolet,
 	paintCount
 };
+const int paletteColumns = 8, paletteRows = 4;
 glm::vec3 PaintColour(Paint paint);    // sRGB, channels in 0..1
 glm::vec2 PaintUV(Paint paint);        // the middle of its square in the palette
 
-// The mesh of any kind of prop (the lily's is MakeGlassLily's), made once and kept
+// The mesh of any kind of prop (the lily's is MakeGlassLily's; the living plants' are empty), made once and kept
 const PropMesh &PropMeshOf(PropKind kind);
 
 // The rectangle a prop stands on, in metres from where it stands, before it is turned

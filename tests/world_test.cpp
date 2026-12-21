@@ -474,7 +474,7 @@ static void TestProps() {
 	for (int k = 0; k < propKindCount; ++k) CHECK(kinds[k] > 0);
 	std::cout << "Props in 1210 chunks of 10 seeds: " << lilies << " glass lilies and " << others << " others (";
 	const char *names[propKindCount] = { "lilies", "chairs", "desks", "filing cabinets", "wet floor signs", "traffic cones", "mop buckets",
-		"cardboard boxes", "water coolers", "vending machines", "televisions", "glowcaps" };
+		"cardboard boxes", "water coolers", "vending machines", "televisions", "glowcaps", "tendrils", "watcher blooms" };
 	for (int k = 1; k < propKindCount; ++k) std::cout << kinds[k] << " " << names[k] << (k + 1 < propKindCount ? ", " : ")\n");
 }
 

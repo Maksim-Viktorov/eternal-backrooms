@@ -22,6 +22,8 @@ public:
 
 	explicit Maze(LayoutAt layoutAt) : layoutAt_(layoutAt) {}
 
+	const ChunkLayout *layout(glm::ivec2 chunk) const { return layoutAt_(chunk); }    // NULL if it is not loaded
+
 	static glm::ivec2 CellOf(glm::vec2 point);    // the cell a point (metres from the origin) is in
 	static glm::vec2 Middle(glm::ivec2 cell);
 

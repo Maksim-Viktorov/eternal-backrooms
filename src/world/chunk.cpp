@@ -275,8 +275,9 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
-	// Things left in the rooms, which ones and how many by zone: office furniture in the Yellow Rooms, glowcaps in the
-	// Overgrowth, a vending machine still lit in the Dark Sector, wet floor signs by the pools of the Flooded Tiles.
+	// Things left in the rooms, which ones and how many by zone: office furniture in the Yellow Rooms, glowcaps,
+	// tendrils and watcher blooms in the Overgrowth, a vending machine still lit in the Dark Sector, wet floor signs by
+	// the pools of the Flooded Tiles.
 	// At most one in a cell, and none in the showcase room or in a pool. A desk, a filing cabinet, a water cooler or a
 	// vending machine stands with its back to one of its cell's walls; anything else stands in a corner of its cell,
 	// turned any way. Either way it keeps clear of the walls, posts, pillars, pools and lilies, and of the lines
@@ -292,16 +293,17 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 			{ PropKind::TrafficCone, 1 }, { PropKind::WetFloorSign, 1 }, { PropKind::MopBucket, 1 } };
 		static const std::vector<Choice> pillarHall = { { PropKind::OfficeChair, 3 }, { PropKind::CardboardBoxes, 2 }, { PropKind::TrafficCone, 2 },
 			{ PropKind::CrtTelevision, 1 } };
-		static const std::vector<Choice> overgrowth = { { PropKind::Glowcaps, 4 }, { PropKind::OfficeChair, 1 }, { PropKind::CardboardBoxes, 1 } };
+		static const std::vector<Choice> overgrowth = { { PropKind::Glowcaps, 4 }, { PropKind::Tendril, 3 }, { PropKind::WatcherBloom, 3 },
+			{ PropKind::OfficeChair, 1 }, { PropKind::CardboardBoxes, 1 } };
 		static const std::vector<Choice> darkSector = { { PropKind::VendingMachine, 2 }, { PropKind::CrtTelevision, 2 }, { PropKind::Glowcaps, 1 },
-			{ PropKind::OfficeChair, 1 }, { PropKind::CardboardBoxes, 1 }, { PropKind::FilingCabinet, 1 } };
+			{ PropKind::Tendril, 1 }, { PropKind::OfficeChair, 1 }, { PropKind::CardboardBoxes, 1 }, { PropKind::FilingCabinet, 1 } };
 		static const std::vector<Choice> floodedTiles = { { PropKind::WetFloorSign, 3 }, { PropKind::MopBucket, 3 }, { PropKind::TrafficCone, 2 } };
 		const std::vector<Choice> *choices = &yellowRooms;
 		float chance = 0.08f;    // of a prop in a cell
 		switch (layout.zone) {
 		case Zone::YellowRooms: break;
 		case Zone::PillarHall: choices = &pillarHall, chance = 0.05f; break;
-		case Zone::Overgrowth: choices = &overgrowth, chance = 0.1f; break;
+		case Zone::Overgrowth: choices = &overgrowth, chance = 0.16f; break;
 		case Zone::DarkSector: choices = &darkSector, chance = 0.06f; break;
 		case Zone::FloodedTiles: choices = &floodedTiles, chance = 0.06f; break;
 		}
