@@ -22,8 +22,9 @@ class World;
 
 // The debug views (key 6): the final picture, or one of the things it is made of. shaders/debug.frag numbers
 // them the same way, up to Specular. Gi (the bounced light alone) and Probes (the final picture with the light
-// probes as balls) are tone mapped like the final picture.
-enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Specular, Gi, Probes, Map, count };
+// probes as balls) are tone mapped like the final picture; Skeleton is the final picture with the creatures' bones
+// drawn over it.
+enum class View { Final, Albedo, Normals, Roughness, Emission, Depth, AmbientOcclusion, Bloom, ShadowMaps, Specular, Gi, Probes, Map, Skeleton, count };
 const char *ViewName(View view);    // as --view takes it: "final", "albedo", ...
 
 // What to draw, besides the maze itself
@@ -50,6 +51,7 @@ struct SkinnedInstance {
 struct Life {
 	std::vector<SkinnedInstance> skinned;
 	std::vector<Moths::Instance> moths;    // drawn all at once (shaders/instanced.vert)
+	std::vector<glm::vec3> bones;          // for the skeleton view: pairs of points, each a bone, measured from the origin
 	glm::vec3 eaterPosition = glm::vec3(0.0f);    // the panels within eaterReach metres of here fail (render/light_grid.h)
 	float eaterReach = 0.0f;
 };
@@ -163,6 +165,8 @@ private:
 	SkinnedProgram mothProgram_;             // the moths, from shaders/instanced.vert, into the G-buffer
 	GLuint mothVertexArray_ = 0, mothBuffers_[3] = {};    // the mesh's vertices and indices, and the moths this frame
 	GLsizei mothIndices_ = 0;
+	GLuint skeletonProgram_ = 0, skeletonVertexArray_ = 0, skeletonBuffer_ = 0;    // the skeleton view's lines
+	GLint skeletonViewProjection_ = -1, skeletonColour_ = -1;
 	struct {
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;

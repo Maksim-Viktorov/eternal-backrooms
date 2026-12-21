@@ -90,6 +90,8 @@ public:
 	// How it is drawn this frame: from its model's units to metres from the origin, and its pose's skinning matrices
 	glm::mat4 modelMatrix() const;
 	const std::vector<glm::mat4> &skinning() const { return skinning_; }
+	// Its bones, for the skeleton view: for each joint with a parent, the two joints' places (metres from the origin)
+	void bones(std::vector<glm::vec3> &lines) const;
 
 	static constexpr float height = 2.1f;      // metres: the model scaled to this
 	static constexpr float radius = 0.35f;     // as a circle on the floor, for walls

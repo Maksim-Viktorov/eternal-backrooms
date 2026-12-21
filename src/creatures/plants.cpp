@@ -275,6 +275,7 @@ PlantMesh WatcherBloom::MakeEye() {
 void Plants::update(const Maze &maze, glm::vec3 eye, float time, float dt) {
 	for (auto &entry : living_) entry.second.seen = false;
 	posed_.clear();
+	bones_.clear();
 	const glm::vec2 eyeXZ(eye.x, eye.z);
 	const glm::ivec2 eyeChunk = glm::ivec2(glm::floor(eyeXZ / chunkSize));
 	for (int dz = -1; dz <= 1; ++dz) {
@@ -311,10 +312,16 @@ void Plants::update(const Maze &maze, glm::vec3 eye, float time, float dt) {
 					plant.target += (want - plant.target) * (1.0f - std::exp(-2.5f * dt));
 					plant.tendril.reach(plant.target, 8);
 					posed_.push_back(Posed{ PropKind::Tendril, glm::translate(glm::mat4(1.0f), root), plant.tendril.skinning() });
+					for (int b = 0; b < Tendril::bones; ++b) {
+						bones_.push_back(root + plant.tendril.joint(b));
+						bones_.push_back(root + plant.tendril.joint(b + 1));
+					}
 				} else {
 					const glm::vec3 foot(at.x, 0.0f, at.y);
 					plant.bloom.update(eye - foot, inSight && glm::length(at - eyeXZ) < 10.0f, time + plant.phase, dt);
 					posed_.push_back(Posed{ PropKind::WatcherBloom, glm::translate(glm::mat4(1.0f), foot), plant.bloom.skinning() });
+					const glm::vec3 neck = foot + glm::vec3(plant.bloom.skinning()[0] * glm::vec4(0.0f, WatcherBloom::stalkSplit, 0.0f, 1.0f));
+					bones_.insert(bones_.end(), { foot, neck, neck, foot + plant.bloom.eye() });
 				}
 			}
 		}

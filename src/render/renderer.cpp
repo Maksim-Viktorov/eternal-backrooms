@@ -103,7 +103,7 @@ static Image Palette(int size) {
 }
 
 const char *ViewName(View view) {
-	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "gi", "probes", "map" };
+	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "gi", "probes", "map", "skeleton" };
 	return names[(int)view];
 }
 
@@ -155,6 +155,18 @@ Renderer::Renderer(const SkinnedModel &monster)
 	mothProgram_.gridCorner = glGetUniformLocation(mothProgram_.id, "gridCorner");
 	mothProgram_.panelLight = glGetUniformLocation(mothProgram_.id, "panelLight");
 	SetSamplers(mothProgram_.id, { "materials", "lightGrid" });
+
+	// The skeleton view's lines and dots, from points sent each frame
+	skeletonProgram_ = LoadProgram("skeleton.vert", "skeleton.frag");
+	skeletonViewProjection_ = glGetUniformLocation(skeletonProgram_, "viewProjection");
+	skeletonColour_ = glGetUniformLocation(skeletonProgram_, "colour");
+	glGenVertexArrays(1, &skeletonVertexArray_);
+	glBindVertexArray(skeletonVertexArray_);
+	glGenBuffers(1, &skeletonBuffer_);
+	glBindBuffer(GL_ARRAY_BUFFER, skeletonBuffer_);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(glm::vec3), (void *)0);
+	glBindVertexArray(0);
 
 	specularBlendProgram_.id = LoadProgram("fullscreen.vert", "specular_blend.frag");
 	specularBlendProgram_.inverseViewProjection = glGetUniformLocation(specularBlendProgram_.id, "inverseViewProjection");
@@ -389,6 +401,9 @@ Renderer::~Renderer() {
 	glDeleteProgram(skinnedProgram_.id);
 	glDeleteProgram(skinnedShadowProgram_.id);
 	glDeleteProgram(mothProgram_.id);
+	glDeleteProgram(skeletonProgram_);
+	glDeleteVertexArrays(1, &skeletonVertexArray_);
+	glDeleteBuffers(1, &skeletonBuffer_);
 	glDeleteVertexArrays(1, &mothVertexArray_);
 	glDeleteBuffers(3, mothBuffers_);
 	glDeleteProgram(lightingProgram_.id);
@@ -724,7 +739,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	timers_.endFrame();
 
 	// 7. A debug view, over the picture (the bounced light and the probes have been drawn as the picture)
-	if (settings.view != View::Final && settings.view != View::Gi && settings.view != View::Probes) {
+	if (settings.view != View::Final && settings.view != View::Gi && settings.view != View::Probes && settings.view != View::Skeleton) {
 		glUseProgram(debugProgram_.id);
 		glUniform1i(debugProgram_.view, (GLint)settings.view);
 		glUniformMatrix4fv(debugProgram_.inverseViewProjection, 1, GL_FALSE, &inverseViewProjection[0][0]);
@@ -749,6 +764,21 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 		glBindSampler(4, 0);
 		glBindSampler(5, 0);
+	}
+
+	// 8. The skeleton view: the creatures' bones over the picture, seen through whatever is in front of them
+	if (settings.view == View::Skeleton && !life.bones.empty()) {
+		glUseProgram(skeletonProgram_);
+		glUniformMatrix4fv(skeletonViewProjection_, 1, GL_FALSE, &viewProjection[0][0]);
+		glBindVertexArray(skeletonVertexArray_);
+		glBindBuffer(GL_ARRAY_BUFFER, skeletonBuffer_);
+		glBufferData(GL_ARRAY_BUFFER, life.bones.size() * sizeof(glm::vec3), life.bones.data(), GL_STREAM_DRAW);
+		glUniform3f(skeletonColour_, 0.2f, 1.0f, 0.3f);
+		glDrawArrays(GL_LINES, 0, (GLsizei)life.bones.size());
+		glEnable(GL_PROGRAM_POINT_SIZE);
+		glUniform3f(skeletonColour_, 1.0f, 0.85f, 0.1f);
+		glDrawArrays(GL_POINTS, 0, (GLsizei)life.bones.size());
+		glDisable(GL_PROGRAM_POINT_SIZE);
 	}
 
 	glBindVertexArray(0);

@@ -379,6 +379,17 @@ void Monster::update(const Maze &maze, glm::vec2 player, Footsteps footsteps, fl
 	animator_.matrices(global_, skinning_);
 }
 
+void Monster::bones(std::vector<glm::vec3> &lines) const {
+	if (!present()) return;
+	const glm::mat4 m = modelMatrix();
+	for (size_t i = 0; i < global_.size(); ++i) {
+		const int parent = model_.joints[i].parent;
+		if (parent < 0) continue;
+		lines.push_back(glm::vec3(m * global_[parent][3]));
+		lines.push_back(glm::vec3(m * global_[i][3]));
+	}
+}
+
 glm::mat4 Monster::modelMatrix() const {
 	return glm::translate(glm::mat4(1.0f), glm::vec3(position_.x, 0.0f, position_.y))
 		* glm::rotate(glm::mat4(1.0f), yaw_, glm::vec3(0.0f, 1.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(scale_));

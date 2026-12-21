@@ -49,7 +49,8 @@
 //   G                   a new maze (a new seed)
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
 //                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
-//                       the map (the maze from above, chunks coloured by zone), and back to the final picture
+//                       the map (the maze from above, chunks coloured by zone), the creatures' skeletons over the
+//                       final picture, and back to the final picture
 //   Esc                 quit
 //
 // Developer options
@@ -597,6 +598,11 @@ int main(int argc, char **argv)
 		}
 		moths.update(maze, player.position, deltaTime);
 		life.moths = moths.instances();
+		if (renderSettings.view == View::Skeleton)
+		{
+			monster.bones(life.bones);
+			life.bones.insert(life.bones.end(), plants.bones().begin(), plants.bones().end());
+		}
 		life.eaterPosition = director.eaterPosition();
 		life.eaterReach = director.eaterReach();
 		renderSettings.brightness = director.brightness();

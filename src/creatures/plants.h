@@ -100,6 +100,8 @@ public:
 	// is within 10 m and in sight, and dozes otherwise. Plants out of reach are forgotten.
 	void update(const Maze &maze, glm::vec3 eye, float time, float dt);
 	const std::vector<Posed> &posed() const { return posed_; }
+	// Their bones, for the skeleton view: pairs of points, measured from the origin
+	const std::vector<glm::vec3> &bones() const { return bones_; }
 
 private:
 	struct Living {
@@ -112,4 +114,5 @@ private:
 	typedef std::tuple<int64_t, int64_t, int> Key;    // the chunk, and the prop's place in its layout's list
 	std::map<Key, Living> living_;
 	std::vector<Posed> posed_;
+	std::vector<glm::vec3> bones_;
 };
