@@ -13,14 +13,14 @@
 // matrices instead would mix rotations linearly, which shrinks and shears what lies between two of them.
 
 // Every joint's transform relative to its parent, in the order of SkinnedModel::joints
-typedef std::vector<Transform> Pose;
+typedef std::vector<Transform> SkeletonPose;
 
 // The pose that no clip moves
-Pose RestPose(const SkinnedModel &model);
+SkeletonPose RestPose(const SkinnedModel &model);
 
 // A clip at `time` seconds: wrapped round its duration if `loop`, else held at its end. The joints the clip moves are
 // set from its keyframes, interpolated linearly (rotations spherically); the others keep what `pose` had.
-void SampleClip(const Clip &clip, float time, bool loop, Pose &pose);
+void SampleClip(const Clip &clip, float time, bool loop, SkeletonPose &pose);
 
 // Spherical linear interpolation (Shoemake 1985) the shorter way round: from a (w = 0) to b (w = 1) at an even
 // angular speed, staying a unit quaternion
@@ -28,10 +28,10 @@ glm::quat Slerp(glm::quat a, glm::quat b, float w);
 
 // A blend of two poses of the same skeleton, w = 0 giving a and w = 1 giving b: translations and scales are
 // interpolated linearly, rotations with Slerp
-void BlendPoses(const Pose &a, const Pose &b, float w, Pose &out);
+void BlendPoses(const SkeletonPose &a, const SkeletonPose &b, float w, SkeletonPose &out);
 
 // Each joint's transform in the model's space: its parent's, then its own (a root's parent being the nodes above it)
-void JointTransforms(const SkinnedModel &model, const Pose &pose, std::vector<glm::mat4> &global);
+void JointTransforms(const SkinnedModel &model, const SkeletonPose &pose, std::vector<glm::mat4> &global);
 
 // The skinning matrices: each joint's transform times its inverse bind matrix
 void SkinningMatrices(const SkinnedModel &model, const std::vector<glm::mat4> &global, std::vector<glm::mat4> &skinning);

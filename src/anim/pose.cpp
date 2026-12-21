@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
-Pose RestPose(const SkinnedModel &model) {
-	Pose pose(model.joints.size());
+SkeletonPose RestPose(const SkinnedModel &model) {
+	SkeletonPose pose(model.joints.size());
 	for (size_t j = 0; j < model.joints.size(); ++j) pose[j] = model.joints[j].rest;
 	return pose;
 }
@@ -21,7 +21,7 @@ glm::quat Slerp(glm::quat a, glm::quat b, float w) {
 	return a * (std::sin((1.0f - w) * angle) / s) + b * (std::sin(w * angle) / s);
 }
 
-void SampleClip(const Clip &clip, float time, bool loop, Pose &pose) {
+void SampleClip(const Clip &clip, float time, bool loop, SkeletonPose &pose) {
 	if (clip.duration > 0.0f) time = loop ? time - clip.duration * std::floor(time / clip.duration) : std::min(time, clip.duration);
 	for (const Channel &c : clip.channels) {
 		// The keyframe at or before `time` (the first one, before it begins), and how far it is towards the next
@@ -41,7 +41,7 @@ void SampleClip(const Clip &clip, float time, bool loop, Pose &pose) {
 	}
 }
 
-void BlendPoses(const Pose &a, const Pose &b, float w, Pose &out) {
+void BlendPoses(const SkeletonPose &a, const SkeletonPose &b, float w, SkeletonPose &out) {
 	out.resize(a.size());
 	for (size_t j = 0; j < a.size(); ++j) {
 		out[j].translation = glm::mix(a[j].translation, b[j].translation, w);
@@ -50,7 +50,7 @@ void BlendPoses(const Pose &a, const Pose &b, float w, Pose &out) {
 	}
 }
 
-void JointTransforms(const SkinnedModel &model, const Pose &pose, std::vector<glm::mat4> &global) {
+void JointTransforms(const SkinnedModel &model, const SkeletonPose &pose, std::vector<glm::mat4> &global) {
 	global.resize(model.joints.size());
 	for (size_t j = 0; j < model.joints.size(); ++j) {
 		const Joint &joint = model.joints[j];
@@ -86,7 +86,7 @@ Stride MeasureStride(const SkinnedModel &model, const Clip &clip, const std::vec
 	// Where each foot is through the clip, in the model's space
 	const int samples = 120;
 	const float dt = clip.duration / samples;
-	Pose pose = RestPose(model);
+	SkeletonPose pose = RestPose(model);
 	std::vector<glm::mat4> global;
 	std::vector<std::vector<glm::vec3>> track(feet.size(), std::vector<glm::vec3>(samples + 1));
 	for (int i = 0; i <= samples; ++i) {

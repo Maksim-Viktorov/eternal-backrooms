@@ -90,13 +90,13 @@ static void TestSampling(const SkinnedModel &model) {
 	CHECK(translation != NULL);
 	if (translation == NULL) return;
 	const Channel &c = *translation;
-	Pose pose = RestPose(model);
+	SkeletonPose pose = RestPose(model);
 	SampleClip(walk, c.times[2], true, pose);
 	CHECK(glm::length(pose[c.joint].translation - glm::vec3(c.values[2])) < 1e-6f);
 	SampleClip(walk, 0.5f * (c.times[2] + c.times[3]), true, pose);
 	CHECK(glm::length(pose[c.joint].translation - 0.5f * glm::vec3(c.values[2] + c.values[3])) < 1e-6f);
 
-	Pose once = RestPose(model), again = RestPose(model);
+	SkeletonPose once = RestPose(model), again = RestPose(model);
 	SampleClip(walk, 0.37f, true, once);
 	SampleClip(walk, 0.37f + 3.0f * walk.duration, true, again);
 	float worst = 0.0f;
@@ -106,7 +106,7 @@ static void TestSampling(const SkinnedModel &model) {
 	}
 	CHECK(worst < 1e-4f);
 
-	Pose run = RestPose(model), blend;
+	SkeletonPose run = RestPose(model), blend;
 	SampleClip(*model.clip("Run"), 0.2f, true, run);
 	BlendPoses(once, run, 0.0f, blend);
 	for (size_t j = 0; j < once.size(); ++j) CHECK(Distance(blend[j].rotation, once[j].rotation) < 1e-5f);
@@ -120,7 +120,7 @@ static void TestInPlace(const SkinnedModel &model) {
 	const int body = model.joint("Body");
 	for (const char *name : { "Walk", "Run" }) {
 		const Clip &clip = *model.clip(name);
-		Pose pose = RestPose(model);
+		SkeletonPose pose = RestPose(model);
 		std::vector<glm::mat4> global;
 		SampleClip(clip, 0.0f, false, pose);
 		JointTransforms(model, pose, global);
@@ -140,7 +140,7 @@ static float PlantedSlide(const SkinnedModel &model, const Clip &clip, const std
 	const Stride stride = MeasureStride(model, clip, feet);
 	const float rate = 1.7f;    // any rate: the clip and the body's movement speed up together
 	const float averageSpeed = stride.length() / clip.duration * rate;
-	Pose pose = RestPose(model);
+	SkeletonPose pose = RestPose(model);
 	std::vector<glm::mat4> global;
 	const int steps = 400;
 	const float dt = 2.0f * clip.duration / rate / steps;    // two cycles
