@@ -35,7 +35,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | N | Noclip: fly through walls, floors and ceilings |
 | T | Teleport 1,000,000 m east |
 | G | A new maze, from a new random seed |
-| 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the specular layer, the bounced light alone, the light probes as balls coloured by the light they hold, the map (the maze from above, each chunk coloured by its zone), then the final picture again |
+| 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the specular layer, the bounced light alone, the light probes as balls coloured by the light they hold, the map (the maze from above, each chunk coloured by its zone), the creatures' skeletons over the final picture, then the final picture again |
 | Tab | Release or capture the mouse |
 | Esc | Quit |
 
@@ -44,8 +44,8 @@ The program finds its shaders and assets from the source folder, so it runs from
 | Option | Effect |
 | --- | --- |
 | `--seed n` | Build the maze from seed n (1 if not given) |
-| `--pose name` | Start from a named viewpoint: `start` (the default), `lily` (close to a glass lily), `corridor`, `pool` (the Flooded Tiles), `dark` (the Dark Sector) or `pillars` (the Pillar Hall) |
-| `--view name` | Start in a debug view: `final` (the default), `albedo`, `normals`, `roughness`, `emission`, `depth`, `ao`, `bloom`, `shadows`, `specular`, `gi`, `probes` or `map` |
+| `--pose name` | Start from a named viewpoint: `start` (the default), `lily` (close to a glass lily), `corridor`, `pool` (the Flooded Tiles), `dark` (the Dark Sector), `pillars` (the Pillar Hall), `props` (a vending machine and cardboard boxes), `plants` (a watcher bloom and tendrils in the Overgrowth), `moths` (a swarm round a ceiling panel) or `hollow` (the monster there from the start, facing a mirror) |
+| `--view name` | Start in a debug view: `final` (the default), `albedo`, `normals`, `roughness`, `emission`, `depth`, `ao`, `bloom`, `shadows`, `specular`, `gi`, `probes`, `map` or `skeleton` |
 | `--flashlight` | Start with the flashlight on |
 | `--ao name` | Start with this ambient occlusion: `gtao` (the default), `ssao` or `off` |
 | `--bloom on\|off` | Start with bloom on (the default) or off |
