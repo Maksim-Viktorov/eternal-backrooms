@@ -39,6 +39,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | P | Pause time: the Hollow, the plants, the moths and the flickering panels stand still, while you can still move |
 | M | Sound off / on |
 | 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the specular layer, the bounced light alone, the light probes as balls coloured by the light they hold, the map (the maze from above, each chunk coloured by its zone), the creatures' skeletons over the final picture, then the final picture again |
+| 9 | The creatures' skeletons over the picture, or not |
 | 0 | The stats: frames per second, GPU time per pass, the ray tracer, the chunk you are in, the Hollow, the sound |
 | F1 | Help: every key |
 | Tab | Release or capture the mouse |

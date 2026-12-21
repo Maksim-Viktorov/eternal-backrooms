@@ -57,6 +57,7 @@
 //                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
 //                       the map (the maze from above, chunks coloured by zone), the creatures' skeletons over the
 //                       final picture, and back to the final picture
+//   9                   the creatures' skeletons over the picture, or not
 //   0                   the stats: frame rate, GPU time per pass, the ray tracer, where you are, the Hollow
 //   F1                  help: every key
 //   Esc                 quit
@@ -140,6 +141,7 @@ static const char *helpText =
 	"3: light probes (bounced light)\n"
 	"4: ray tracing (mirrors, glass, water)\n"
 	"6: next debug view\n"
+	"9: skeletons\n"
 	"0: stats\n"
 	"F1: this help\n"
 	"Tab: release the mouse\n"
@@ -946,6 +948,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	{
 		renderSettings.view = (View)(((int)renderSettings.view + 1) % (int)View::count);
 		Caption(std::string("View: ") + ViewName(renderSettings.view));
+	}
+	if (key == GLFW_KEY_9)
+	{
+		renderSettings.view = renderSettings.view == View::Skeleton ? View::Final : View::Skeleton;
+		Caption(renderSettings.view == View::Skeleton ? "Skeletons: the creatures' bones over the picture" : "View: final");
 	}
 	if (key == GLFW_KEY_0) showStats = !showStats;
 	if (key == GLFW_KEY_F1) showHelp = !showHelp;
