@@ -35,6 +35,7 @@ add_executable(backrooms
 	src/anim/pose.cpp
 	src/app/camera.cpp
 	src/app/player.cpp
+	src/creatures/monster.cpp
 	src/render/ambient_occlusion.cpp
 	src/render/auto_exposure.cpp
 	src/render/bloom.cpp
@@ -167,3 +168,22 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(anim_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME anim COMMAND anim_test)
+
+# Tests for the creatures (src/creatures/): finding the way in the maze, sight and hearing, and the Hollow's behaviour
+add_executable(creature_test
+	tests/creature_test.cpp
+	src/anim/model.cpp
+	src/anim/pose.cpp
+	src/creatures/monster.cpp
+	src/world/chunk.cpp
+	src/world/chunk_mesh.cpp
+	src/world/collision.cpp
+	src/world/props.cpp
+)
+target_include_directories(creature_test PRIVATE src/)
+target_include_directories(creature_test SYSTEM PRIVATE external/tinygltf-2.9.3/)
+target_compile_definitions(creature_test PRIVATE PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(creature_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME creatures COMMAND creature_test)

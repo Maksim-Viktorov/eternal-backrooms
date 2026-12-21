@@ -10,6 +10,7 @@
 #include <anim/model.h>
 #include <app/camera.h>
 #include <app/player.h>
+#include <creatures/monster.h>
 #include <world/hash.h>
 #include <world/world.h>
 
@@ -122,6 +123,8 @@ struct Pose {
 	const char *name;
 	float x, z;                  // where the player stands, in metres
 	float yawDegrees, pitchDegrees;
+	bool monster = false;        // whether the Hollow is there from the start, and where it stands and faces
+	float monsterX = 0.0f, monsterZ = 0.0f, monsterYawDegrees = 0.0f;    // (yaw 0 faces +z)
 };
 static const Pose poses[] = {
 	{ "start",    8.4f,  8.4f,  -45.0f, 0.0f },    // in the showcase room, looking at its far corner
@@ -130,6 +133,8 @@ static const Pose poses[] = {
 	{ "pool",    562.5f, 13.75f, 39.0f, -12.0f },  // in a big room of the Flooded Tiles, in chunk (14, 0)
 	{ "dark",   -128.75f, 1.25f, -90.0f, -5.0f },  // in a corridor of dead panels in the Dark Sector, in chunk (-4, 0)
 	{ "pillars", -33.75f, 8.75f, 90.0f, -10.0f },  // in the Pillar Hall next to the spawn chunk, in chunk (-1, 0)
+	{ "hollow",   8.0f,  3.75f, -90.0f, -4.0f, true, 3.2f, 3.75f, -90.0f },   // the Hollow in the showcase room, its back
+	                                                                            // to the player, facing the west wall's mirror
 };
 
 static const Pose *FindPose(const std::string &name) {
@@ -369,11 +374,17 @@ int main(int argc, char **argv)
 	// The renderer: shaders, materials and render targets
 	std::unique_ptr<Renderer> renderer(new Renderer(monsterModel));
 
+	// The Hollow
+	Monster monster(monsterModel);
+	Monster::State lastState = Monster::State::Absent;
+
 	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
 	std::unique_ptr<World> world(new World(seed));
+	const Maze maze([&](glm::ivec2 chunk) { return world->layoutAt(ChunkCoord{ world->origin().x + chunk.x, world->origin().z + chunk.y }); });
 	player.position = glm::vec3(pose->x, eyeHeight, pose->z);
 	camera.yaw = glm::radians(pose->yawDegrees);
 	camera.pitch = glm::radians(pose->pitchDegrees);
+	if (pose->monster && monsterLoaded) monster.spawn(glm::vec2(pose->monsterX, pose->monsterZ), glm::radians(pose->monsterYawDegrees), seed);
 	std::vector<Rect> nearbyWalls;
 
 	// Where the scene is drawn: normally the window (frame buffer 0).
@@ -450,6 +461,7 @@ int main(int argc, char **argv)
 			world->setOrigin(to);
 			glm::vec3 before = player.position;
 			MoveToCellMiddle(player, world->seed(), to);
+			monster.despawn();
 			std::cout << "Teleported 1,000,000 m east, to chunk (" << to.x << ", " << to.z << "). In its chunk, the player moved from ("
 			          << before.x << ", " << before.z << ") m to the middle of the cell, (" << player.position.x << ", " << player.position.z << ") m" << std::endl;
 		}
@@ -460,6 +472,7 @@ int main(int argc, char **argv)
 			uint64_t newSeed = ((uint64_t)random() << 32) | random();
 			world->setSeed(newSeed);
 			MoveToCellMiddle(player, newSeed, world->origin());
+			monster.despawn();
 			std::cout << "A new maze, from seed " << newSeed << std::endl;
 		}
 
@@ -471,7 +484,9 @@ int main(int argc, char **argv)
 		{
 			ChunkCoord origin = world->origin();
 			world->setOrigin(ChunkCoord{ origin.x + chunksX, origin.z + chunksZ });
-			player.position -= glm::vec3((float)chunksX * chunkSize, 0.0f, (float)chunksZ * chunkSize);
+			const glm::vec2 shift = glm::vec2((float)chunksX, (float)chunksZ) * chunkSize;
+			player.position -= glm::vec3(shift.x, 0.0f, shift.y);
+			monster.shift(shift);
 			++flight.bordersCrossed;
 		}
 
@@ -510,8 +525,22 @@ int main(int argc, char **argv)
 		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
 		player.update(input, camera, deltaTime, nearbyWalls);
 
+		// The Hollow hears the player's footsteps (none in noclip, which flies)
+		if (monster.present())
+		{
+			const float speed = glm::length(glm::vec2(player.velocity.x, player.velocity.z));
+			const Footsteps footsteps = player.noclip || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
+			monster.update(maze, glm::vec2(player.position.x, player.position.z), footsteps, deltaTime);
+		}
+		if (monster.state() != lastState)
+		{
+			if (monster.present()) std::cout << "The Hollow is " << Monster::StateName(monster.state()) << std::endl;
+			lastState = monster.state();
+		}
+
 		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
 		Life life;
+		if (monster.present()) life.skinned.push_back(SkinnedInstance{ Renderer::monsterMesh, monster.modelMatrix(), monster.skinning(), Creature });
 		if (renderSettings.view == View::Map) renderer->renderMap(*world, camera, sceneFBO, width, height);
 		else renderer->render(*world, camera, simulatedTime, renderSettings, life, sceneFBO, width, height);
 
