@@ -194,10 +194,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 add_test(NAME creatures COMMAND creature_test)
 
-# Tests for the sound: the sounds made in code, and the engine that mixes and places them
+# Tests for the sound: the sounds made in code, the engine, the cross-fade, the footsteps, and a mix without a device
 add_executable(audio_test
 	tests/audio_test.cpp
 	src/audio/audio.cpp
+	src/audio/soundscape.cpp
 	src/audio/synth.cpp
 )
 target_include_directories(audio_test PRIVATE src/)
