@@ -31,6 +31,8 @@ include_directories(SYSTEM
 # The project's program: the endless maze (src/main.cpp)
 add_executable(backrooms
 	src/main.cpp
+	src/anim/model.cpp
+	src/anim/pose.cpp
 	src/app/camera.cpp
 	src/app/player.cpp
 	src/render/ambient_occlusion.cpp
@@ -57,7 +59,7 @@ add_executable(backrooms
 	src/world/world.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
-target_include_directories(backrooms SYSTEM PRIVATE external/)
+target_include_directories(backrooms SYSTEM PRIVATE external/ external/tinygltf-2.9.3/)
 # The folder that holds shaders/ and assets/, built into the program so that it runs from any folder
 target_compile_definitions(backrooms PRIVATE PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(backrooms
@@ -151,3 +153,17 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(probe_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME probes COMMAND probe_test)
+
+# Tests for skeletal animation: the glTF loader, clips, blending and CCD
+add_executable(anim_test
+	tests/anim_test.cpp
+	src/anim/model.cpp
+	src/anim/pose.cpp
+)
+target_include_directories(anim_test PRIVATE src/)
+target_include_directories(anim_test SYSTEM PRIVATE external/tinygltf-2.9.3/)
+target_compile_definitions(anim_test PRIVATE PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(anim_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME anim COMMAND anim_test)
