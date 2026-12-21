@@ -72,6 +72,8 @@ struct Cell {
 	int16_t puddle = -1;       // index into Scene::puddles, or -1
 	uint16_t firstProp = 0;    // the props standing in the cell: Scene::props[firstProp, firstProp + propCount)
 	uint16_t propCount = 0;
+	uint16_t firstCreature = 0;    // the creatures reaching into the cell: Scene::creatures[Scene::creatureIndices[i]]
+	uint8_t creatureCount = 0;     // for i in [firstCreature, firstCreature + creatureCount)
 	float brightness = 0.0f;   // how brightly its panel shines this frame
 	float bounce = 0.0f;       // the light grid's average brightness around it, for the bounced light
 };
@@ -92,9 +94,10 @@ public:
 	std::vector<Puddle> puddles;          // their centres measured from the origin
 	std::vector<SceneProp> props;         // sorted by cell
 	std::vector<std::shared_ptr<const TracedMesh>> propMeshes;    // one for each PropKind (MakePropMeshes)
-	// The creatures as they stand this frame (TracedSkin::pose), which are not kept in the cells: every ray tests
-	// them first. They cast no shadows, as on the GPU, where only the flashlight's shadow map holds them.
+	// The creatures as they stand this frame (TracedSkin::pose), set with setCreatures, and the cells each reaches
+	// into. They cast no shadows, as on the GPU, where only the flashlight's shadow map holds them.
 	std::vector<std::shared_ptr<const TracedMesh>> creatures;
+	std::vector<uint16_t> creatureIndices;
 
 	// The lights, as the renderer sets them (see render/renderer.cpp)
 	glm::vec3 panelLight = glm::vec3(0.0f);       // a panel's radiance at full brightness
@@ -122,4 +125,7 @@ public:
 	// the last frame's creatures.
 	void build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm::ivec2 chunk)> &layoutAt,
 		const glm::vec4 *lightTexels);
+
+	// Put the creatures into the grid, each into every cell its box reaches into (after build)
+	void setCreatures(const std::vector<std::shared_ptr<const TracedMesh>> &posed);
 };

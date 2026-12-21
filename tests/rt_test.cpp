@@ -440,7 +440,7 @@ static void TestCreature() {
 		if (glm::length(creature->positions[i] - expected) > 1e-5f) corners = false;
 	}
 	CHECK(corners);
-	b.scene.creatures.push_back(creature);
+	b.scene.setCreatures({ creature });
 
 	std::mt19937 random(11);
 	std::uniform_real_distribution<float> unit(0.0f, 1.0f);

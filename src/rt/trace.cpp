@@ -149,6 +149,30 @@ bool TraceCell(const Scene &scene, const Cell &cell, glm::ivec2 c, const Ray &ra
 	return found;
 }
 
+// Whether the ray meets a creature nearer than hit.t, and if so, make that the hit. A creature reaches into several
+// cells, and is tested in each the ray passes through; but a hit beyond the haze does not count.
+bool TraceCreature(const Scene &scene, const TracedMesh &mesh, const Ray &ray, float tMin, Hit &hit) {
+	float t = hit.t;
+	Bvh::Hit triangle;
+	if (!mesh.bvh.intersect(ray, tMin, t, triangle)) return false;
+	const glm::vec3 position = ray.origin + ray.direction * t;
+	const glm::ivec2 at((int)std::floor(position.x / cellSize), (int)std::floor(position.z / cellSize));
+	const Cell *c = scene.cellAt(at);
+	if (c == NULL || (c->flags & missing)) return false;
+	const uint32_t *v = &mesh.indices[3 * triangle.triangle];
+	const float w = 1.0f - triangle.u - triangle.v;
+	const glm::vec3 a = mesh.positions[v[0]], b = mesh.positions[v[1]], e = mesh.positions[v[2]];
+	hit.t = t;
+	hit.position = position;
+	hit.normal = glm::normalize(w * mesh.normals[v[0]] + triangle.u * mesh.normals[v[1]] + triangle.v * mesh.normals[v[2]]);
+	hit.faceNormal = glm::normalize(glm::cross(b - a, e - a));
+	hit.material = mesh.materials[triangle.triangle];
+	hit.wetness = 0.0f;
+	hit.uv = w * mesh.uvs[v[0]] + triangle.u * mesh.uvs[v[1]] + triangle.v * mesh.uvs[v[2]];
+	hit.cell = at;
+	return true;
+}
+
 // Follow the ray through the grid, cell by cell in the order it passes over them (Amanatides and Woo 1987), until a
 // cell holds something nearer than where the ray leaves it. A hit only a rounding error beyond a cell's edge is kept
 // while the next cells are searched, so it is never lost.
@@ -172,35 +196,15 @@ bool Walk(const Scene &scene, const Ray &ray, float tMin, float tMax, bool shado
 
 	hit.t = tMax;
 	bool found = false;
-	// The creatures first, which stand in no cell; then the walk only looks for something nearer
-	for (size_t i = 0; i < scene.creatures.size() && !shadow; ++i) {
-		const TracedMesh &mesh = *scene.creatures[i];
-		float t = hit.t;
-		Bvh::Hit triangle;
-		if (!mesh.bvh.intersect(ray, tMin, t, triangle)) continue;
-		const glm::vec3 position = o + d * t;
-		const glm::ivec2 at((int)std::floor(position.x / cellSize), (int)std::floor(position.z / cellSize));
-		const Cell *c = scene.cellAt(at);
-		if (c == NULL || (c->flags & missing)) continue;    // beyond the haze
-		const uint32_t *v = &mesh.indices[3 * triangle.triangle];
-		const float w = 1.0f - triangle.u - triangle.v;
-		const glm::vec3 a = mesh.positions[v[0]], b = mesh.positions[v[1]], e = mesh.positions[v[2]];
-		hit.t = t;
-		hit.position = position;
-		hit.normal = glm::normalize(w * mesh.normals[v[0]] + triangle.u * mesh.normals[v[1]] + triangle.v * mesh.normals[v[2]]);
-		hit.faceNormal = glm::normalize(glm::cross(b - a, e - a));
-		hit.material = mesh.materials[triangle.triangle];
-		hit.wetness = 0.0f;
-		hit.uv = w * mesh.uvs[v[0]] + triangle.u * mesh.uvs[v[1]] + triangle.v * mesh.uvs[v[2]];
-		hit.cell = at;
-		found = true;
-	}
 	float tEnter = tMin;
 	for (;;) {
 		const Cell *c = scene.cellAt(cell);
 		if (c == NULL || (c->flags & missing)) return found;    // into the haze, after anything already found
 		const float tExit = std::min(tNext.x, tNext.y);
 		if (TraceCell(scene, *c, cell, ray, tMin, tEnter, tExit, shadow, hit)) found = true;
+		for (int i = 0; i < c->creatureCount && !shadow; ++i) {
+			if (TraceCreature(scene, *scene.creatures[scene.creatureIndices[c->firstCreature + i]], ray, tMin, hit)) found = true;
+		}
 		if (hit.t <= tExit) return found;
 		if (tNext.x < tNext.y) {
 			cell.x += step.x;

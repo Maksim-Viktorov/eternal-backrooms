@@ -17,6 +17,41 @@ TracedMesh::TracedMesh(const PropMesh &prop) {
 	bvh.build(positions, indices);
 }
 
+void Scene::setCreatures(const std::vector<std::shared_ptr<const TracedMesh>> &posed) {
+	creatures = posed;
+	creatureIndices.clear();
+	for (Cell &c : cells) c.creatureCount = 0;
+	// Which cells each one's box covers, clipped to the grid; counted, then listed cell by cell (a counting sort)
+	auto covered = [&](const TracedMesh &mesh, glm::ivec2 &lo, glm::ivec2 &hi) {
+		lo = glm::max(glm::ivec2(glm::floor(glm::vec2(mesh.bvh.lo().x, mesh.bvh.lo().z) / cellSize)) - corner, glm::ivec2(0));
+		hi = glm::min(glm::ivec2(glm::floor(glm::vec2(mesh.bvh.hi().x, mesh.bvh.hi().z) / cellSize)) - corner, glm::ivec2(size - 1));
+	};
+	std::vector<int> count(cells.size(), 0);
+	for (const std::shared_ptr<const TracedMesh> &creature : creatures) {
+		glm::ivec2 lo, hi;
+		covered(*creature, lo, hi);
+		for (int z = lo.y; z <= hi.y; ++z) {
+			for (int x = lo.x; x <= hi.x; ++x) ++count[z * size + x];
+		}
+	}
+	int next = 0;
+	for (size_t i = 0; i < cells.size(); ++i) {
+		cells[i].firstCreature = (uint16_t)next;
+		next += std::min(count[i], 255);
+	}
+	creatureIndices.resize(next);
+	for (size_t k = 0; k < creatures.size(); ++k) {
+		glm::ivec2 lo, hi;
+		covered(*creatures[k], lo, hi);
+		for (int z = lo.y; z <= hi.y; ++z) {
+			for (int x = lo.x; x <= hi.x; ++x) {
+				Cell &c = cells[z * size + x];
+				if (c.creatureCount < 255) creatureIndices[c.firstCreature + c.creatureCount++] = (uint16_t)k;
+			}
+		}
+	}
+}
+
 TracedSkin::TracedSkin(const std::vector<SkinnedVertex> &vertices, const std::vector<uint32_t> &indices) : vertices_(vertices) {
 	for (const SkinnedVertex &v : vertices) {
 		bind_.positions.push_back(v.position);
@@ -62,6 +97,7 @@ void Scene::build(glm::ivec2 corner, const std::function<const ChunkLayout *(glm
 	puddles.clear();
 	props.clear();
 	creatures.clear();
+	creatureIndices.clear();
 	struct Found {
 		int cell;
 		SceneProp prop;
