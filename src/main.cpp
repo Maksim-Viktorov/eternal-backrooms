@@ -51,6 +51,7 @@
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
 //   H                   send the Hollow now (after its omen)
+//   P                   pause time: the Hollow, the plants, the moths and the panels stand still
 //   M                   sound off / on
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
 //                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
@@ -132,6 +133,7 @@ static const char *helpText =
 	"T: teleport 1,000,000 m east\n"
 	"G: a new maze\n"
 	"H: send the Hollow now\n"
+	"P: pause time\n"
 	"M: sound off, on\n"
 	"1: ambient occlusion: off, SSAO, GTAO\n"
 	"2: bloom\n"
@@ -143,6 +145,8 @@ static const char *helpText =
 	"Tab: release the mouse\n"
 	"Esc: quit";
 
+// Time stands still (key P): the Hollow, the plants, the moths and the panels stop, while the player can still move
+static bool paused = false;
 // The H key was pressed: the main loop sends the Hollow
 static bool callHollowPressed = false;
 
@@ -527,7 +531,9 @@ int main(int argc, char **argv)
 		// Time step for moving and turning. A hidden window steps a fixed 1/60 s per frame, so the same command
 		// always gives the same result; otherwise it is the real frame time, at most 0.1 s, so a stall is no jump.
 		float deltaTime = hidden ? 1.0f / 60.0f : glm::min(frameTime, 0.1f);
-		simulatedTime += deltaTime;
+		// While time is paused (key P), the maze's life stands still, but the player can still move
+		const float lifeTime = paused ? 0.0f : deltaTime;
+		simulatedTime += lifeTime;
 
 		// The flight test presses T after 2 minutes of flying, and G 5 s later
 		if (flight.on && !flight.teleported && simulatedTime >= flight.teleportAt)
@@ -630,8 +636,8 @@ int main(int argc, char **argv)
 				director.callNow();
 				Caption(coming ? "The Hollow is coming: first an omen, the lights failing where it will be" : "The Hollow is on its way or here already");
 			}
-			monster.update(maze, standing, footsteps, deltaTime);
-			director.update(maze, monster, standing, glm::vec2(camera.forward().x, camera.forward().z), deltaTime);
+			monster.update(maze, standing, footsteps, lifeTime);
+			director.update(maze, monster, standing, glm::vec2(camera.forward().x, camera.forward().z), lifeTime);
 			if (director.phase() != lastPhase)
 			{
 				const char *phases[] = { "quiet", "an omen: the lights fail somewhere near", "the Hollow is here", "caught" };
@@ -662,7 +668,7 @@ int main(int argc, char **argv)
 		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
 		Life life;
 		if (monster.present()) life.skinned.push_back(SkinnedInstance{ Renderer::monsterMesh, monster.modelMatrix(), monster.skinning(), Creature });
-		plants.update(maze, player.position, simulatedTime, deltaTime);
+		plants.update(maze, player.position, simulatedTime, lifeTime);
 		for (const Plants::Posed &p : plants.posed())
 		{
 			if (p.kind == PropKind::Tendril)
@@ -675,7 +681,7 @@ int main(int argc, char **argv)
 				life.skinned.push_back(SkinnedInstance{ bloomEyeNumber, p.model, p.skinning, Glowing });
 			}
 		}
-		moths.update(maze, player.position, deltaTime);
+		moths.update(maze, player.position, lifeTime);
 		life.moths = moths.instances();
 		if (renderSettings.view == View::Skeleton)
 		{
@@ -744,6 +750,7 @@ int main(int argc, char **argv)
 			overlay->add(stats.str(), Overlay::Place::TopLeft, glm::vec4(0.85f, 1.0f, 0.85f, 1.0f));
 		}
 		if (showHelp) overlay->add(helpText, Overlay::Place::TopRight);
+		if (paused) overlay->add("Time paused (P)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
 		overlay->draw(sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
@@ -918,6 +925,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	{
 		muted = !muted;
 		Caption(std::string("Sound: ") + onOff[!muted]);
+	}
+	if (key == GLFW_KEY_P)
+	{
+		paused = !paused;
+		Caption(paused ? "Time paused" : "Time runs again");
 	}
 	if (key == GLFW_KEY_T)
 	{
