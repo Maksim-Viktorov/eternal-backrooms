@@ -1,5 +1,6 @@
 // Tests for skeletal animation (src/anim/): the glTF loader on the monster's model, sampling and blending clips,
-// the feet staying planted when a clip is played at the speed it was made for, and CCD.
+// the feet staying planted when a clip is played at the speed it was made for, fading from walking to running and
+// back without a jump, and CCD.
 // ctest runs this program: it prints every failed check and exits with 1 if any failed.
 
 #include <anim/model.h>
@@ -34,7 +35,7 @@ static void TestLoad(const SkinnedModel &model) {
 	CHECK(model.indices.size() == 3 * 7822);
 	for (size_t j = 0; j < model.joints.size(); ++j) CHECK(model.joints[j].parent < (int)j);
 	CHECK(model.joint("Foot.L") >= 0 && model.joint("Foot.R") >= 0 && model.joint("Head") >= 0);
-	for (const char *name : { "Idle", "Walk", "Run", "Punch", "Crawl" }) CHECK(model.clip(name) != NULL);
+	for (const char *name : { "Idle", "Walk", "Run_Arms", "Punch", "Crawl" }) CHECK(model.clip(name) != NULL);
 	CHECK(model.image.size() > 8 && model.image[1] == 'P' && model.image[2] == 'N' && model.image[3] == 'G');
 
 	float worstWeights = 0.0f;
@@ -107,7 +108,7 @@ static void TestSampling(const SkinnedModel &model) {
 	CHECK(worst < 1e-4f);
 
 	SkeletonPose run = RestPose(model), blend;
-	SampleClip(*model.clip("Run"), 0.2f, true, run);
+	SampleClip(*model.clip("Run_Arms"), 0.2f, true, run);
 	BlendPoses(once, run, 0.0f, blend);
 	for (size_t j = 0; j < once.size(); ++j) CHECK(Distance(blend[j].rotation, once[j].rotation) < 1e-5f);
 	BlendPoses(once, run, 1.0f, blend);
@@ -118,7 +119,7 @@ static void TestSampling(const SkinnedModel &model) {
 // program can move the monster itself without the clip pulling it along too
 static void TestInPlace(const SkinnedModel &model) {
 	const int body = model.joint("Body");
-	for (const char *name : { "Walk", "Run" }) {
+	for (const char *name : { "Walk", "Run_Arms" }) {
 		const Clip &clip = *model.clip(name);
 		SkeletonPose pose = RestPose(model);
 		std::vector<glm::mat4> global;
@@ -173,7 +174,7 @@ static float PlantedSlide(const SkinnedModel &model, const Clip &clip, const std
 
 static void TestFeetStayPlanted(const SkinnedModel &model) {
 	const std::vector<int> feet = { model.joint("Foot.L"), model.joint("Foot.R") };
-	for (const char *name : { "Walk", "Run" }) {
+	for (const char *name : { "Walk", "Run_Arms" }) {
 		const Clip &clip = *model.clip(name);
 		const Stride stride = MeasureStride(model, clip, feet);
 		const float pinned = PlantedSlide(model, clip, feet, true);
@@ -185,6 +186,61 @@ static void TestFeetStayPlanted(const SkinnedModel &model) {
 		CHECK(pinned < 0.15f);    // what is left is mostly while both feet are down, which the clip moves at different speeds
 		CHECK(steady > 2.0f * pinned);
 	}
+}
+
+// The Hollow breaking into a run and slowing to a walk again, as Monster plays them: each clip at the rate that makes
+// its stride carry the body at 1 or 3 m/s, faded over 0.35 s. A pop would be a joint jumping further in a frame of the
+// fade than running moves it anyway. Only the joints the mesh follows count: the rig's IK targets move no vertex.
+static void TestFades(const SkinnedModel &model) {
+	const std::vector<int> feet = { model.joint("Foot.L"), model.joint("Foot.R") };
+	const Clip &walk = *model.clip("Walk"), &run = *model.clip("Run_Arms");
+	const Stride walkStride = MeasureStride(model, walk, feet), runStride = MeasureStride(model, run, feet);
+	std::vector<bool> seen(model.joints.size(), false);
+	for (const SkinnedVertex &v : model.vertices)
+		for (int k = 0; k < 4; ++k)
+			if (v.weights[k] > 0.0f) seen[v.joints[k]] = true;
+
+	// Metres per model unit, as Monster scales the model to 2.1 m tall
+	std::vector<glm::mat4> global, skinning;
+	JointTransforms(model, RestPose(model), global);
+	SkinningMatrices(model, global, skinning);
+	float lowest = 1e9f, highest = -1e9f;
+	for (const SkinnedVertex &v : model.vertices) {
+		glm::vec3 p, n;
+		SkinVertex(v, skinning, p, n);
+		lowest = std::min(lowest, p.y);
+		highest = std::max(highest, p.y);
+	}
+	const float scale = 2.1f / (highest - lowest);
+
+	// Plays a clip for a while at a speed in metres a second; returns the furthest a joint moved in a frame
+	Animator animator(model);
+	const float dt = 1.0f / 60.0f;
+	std::vector<glm::vec3> last;
+	auto play = [&](const Clip &clip, const Stride &stride, float speed, float seconds) {
+		const float rate = speed / (stride.length() / stride.duration * scale);
+		float furthest = 0.0f;
+		for (long frame = 0; frame < std::lround(seconds / dt); ++frame) {
+			animator.play(&clip, &stride, true, 0.35f);
+			animator.advance(dt, rate);
+			animator.matrices(global, skinning);
+			std::vector<glm::vec3> now(global.size());
+			for (size_t j = 0; j < global.size(); ++j) {
+				now[j] = glm::vec3(global[j][3]) * scale;
+				if (seen[j] && !last.empty()) furthest = std::max(furthest, glm::length(now[j] - last[j]));
+			}
+			last = now;
+		}
+		return furthest;
+	};
+	play(walk, walkStride, 1.0f, 3.0f);
+	const float toRun = play(run, runStride, 3.0f, 0.5f);
+	const float running = play(run, runStride, 3.0f, 3.0f);
+	const float toWalk = play(walk, walkStride, 1.0f, 0.5f);
+	std::cout << "Fades: the furthest a joint moves in a frame is " << 100.0f * toRun << " cm breaking into a run, "
+	          << 100.0f * toWalk << " cm slowing to a walk, and " << 100.0f * running << " cm running" << std::endl;
+	CHECK(toRun < 1.1f * running);
+	CHECK(toWalk < 1.1f * running);
 }
 
 // CCD bends a chain so its tip reaches a target within reach, keeping every segment's length; and points it at a
@@ -220,6 +276,7 @@ int main() {
 	TestSampling(model);
 	TestInPlace(model);
 	TestFeetStayPlanted(model);
+	TestFades(model);
 	TestCcd();
 	if (failures == 0) std::cout << "All animation tests passed" << std::endl;
 	return failures == 0 ? 0 : 1;

@@ -178,8 +178,10 @@ void Maze::wallsNear(glm::vec2 point, float reach, std::vector<Rect> &walls) con
 Monster::Monster(const SkinnedModel &model) : model_(model), animator_(model) {
 	const std::vector<int> feet = { model.joint("Foot.L"), model.joint("Foot.R") };
 	if (feet[0] >= 0 && feet[1] >= 0) {
+		// It runs with its arms held out in front, as it walks: the model's Run_Arms, not Run, which swings them, so
+		// that breaking into a run does not whip the arms round
 		if (model.clip("Walk") != NULL) walkStride_ = MeasureStride(model, *model.clip("Walk"), feet);
-		if (model.clip("Run") != NULL) runStride_ = MeasureStride(model, *model.clip("Run"), feet);
+		if (model.clip("Run_Arms") != NULL) runStride_ = MeasureStride(model, *model.clip("Run_Arms"), feet);
 	}
 
 	// Its height in the rest pose, to scale it to `height`
@@ -339,7 +341,7 @@ void Monster::move(const Maze &maze, float speed, float dt) {
 	// The clip, played at the rate that makes its stride carry the body at the speed wanted
 	const bool running = speed > 2.0f && runStride_.length() > 0.0f;
 	const Stride &stride = running ? runStride_ : walkStride_;
-	animator_.play(model_.clip(running ? "Run" : "Walk"), &stride, true, 0.25f);
+	animator_.play(model_.clip(running ? "Run_Arms" : "Walk"), &stride, true, 0.35f);    // a fade no joint jumps in (tests/anim_test.cpp)
 	const float clipSpeed = stride.duration > 0.0f ? stride.length() / stride.duration * scale_ : 0.0f;    // metres a second at the clip's own rate
 	const float rate = clipSpeed > 0.0f ? speed * facing / clipSpeed : 1.0f;
 	const float moved = animator_.advance(dt, rate) * scale_;
