@@ -29,7 +29,8 @@ public:
 	// Fill the grid around the cell of `centre` (measured from the origin) and upload it. time is in seconds of game time.
 	// The panels within eaterReach metres of eaterPosition fail: dead within a third of that, stuttering beyond, the
 	// nearer the more often off.
-	void update(const World &world, const Shadows &shadows, glm::vec3 centre, float time, glm::vec3 eaterPosition, float eaterReach);
+	// `shadows` gives each panel's shadow map; NULL leaves every panel without one, when the shadow maps are off.
+	void update(const World &world, const Shadows *shadows, glm::vec3 centre, float time, glm::vec3 eaterPosition, float eaterReach);
 
 	GLuint texture() const { return texture_; }
 

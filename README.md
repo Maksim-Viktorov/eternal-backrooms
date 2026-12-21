@@ -31,6 +31,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | 2 | Bloom on / off |
 | 3 | Light probes on / off: the light that bounces between the walls, floor and ceiling, ray traced on the CPU (off: a stand-in from the panels nearby) |
 | 4 | Ray tracing on / off: what mirrors, glass, water and wet floors show |
+| 5 | Shadow maps on / off: without them, only walls block the panels' light |
 | F | Flashlight on / off |
 | N | Noclip: fly through walls, floors and ceilings |
 | T | Teleport 1,000,000 m east |

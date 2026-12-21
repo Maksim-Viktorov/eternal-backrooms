@@ -98,6 +98,11 @@ void Shadows::drawFlashlight(const World &world, const glm::mat4 &lightViewProje
 	glCullFace(GL_BACK);
 }
 
+void Shadows::clearFlashlight() {
+	glBindFramebuffer(GL_FRAMEBUFFER, flashlightBuffer_);
+	glClear(GL_DEPTH_BUFFER_BIT);
+}
+
 void Shadows::updatePanels(const World &world, glm::vec3 centre) {
 	// A new maze has new walls: every map must be drawn again
 	if (world.seed() != seed_) {

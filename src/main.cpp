@@ -47,6 +47,7 @@
 //   2                   bloom on / off
 //   3                   light probes on / off: the light that bounces around, ray traced (else a stand-in)
 //   4                   ray tracing on / off: what mirrors, glass, water and wet floors show (the specular layer)
+//   5                   shadow maps on / off: without them, only walls block the panels' light
 //   F                   flashlight on / off
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
@@ -142,6 +143,7 @@ static const char *helpText =
 	"2: bloom\n"
 	"3: light probes (bounced light)\n"
 	"4: ray tracing (mirrors, glass, water)\n"
+	"5: shadow maps\n"
 	"6: next debug view\n"
 	"9: skeletons\n"
 	"0: stats\n"
@@ -958,6 +960,11 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 		Caption("A new maze, from a new seed");
 	}
 	if (key == GLFW_KEY_H) callHollowPressed = true;
+	if (key == GLFW_KEY_5)
+	{
+		renderSettings.shadows = !renderSettings.shadows;
+		Caption(renderSettings.shadows ? "Shadow maps on" : "Shadow maps off: only walls block the light");
+	}
 	if (key == GLFW_KEY_6)
 	{
 		renderSettings.view = (View)(((int)renderSettings.view + 1) % (int)View::count);

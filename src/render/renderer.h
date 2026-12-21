@@ -34,6 +34,7 @@ struct RenderSettings {
 	bool bloom = true;
 	bool rayTracing = true;    // the specular layer (rt/specular.h)
 	bool gi = true;            // the bounced light from the light probes (rt/probes.h), else the light grid's stand-in
+	bool shadows = true;       // the shadow maps of the panels and the flashlight; without them only walls block light
 	View view = View::Final;
 	float brightness = 1.0f;   // of the whole picture: 0 is black, for the cut to black when the player is caught
 };

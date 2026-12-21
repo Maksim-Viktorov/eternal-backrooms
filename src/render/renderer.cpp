@@ -479,8 +479,8 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 
 	// The panels around the camera, as they shine now, with the shadow maps of the nearest ones
 	timers_.begin(GpuTimers::Shadows);
-	shadows_.updatePanels(world, camera.position);
-	lightGrid_.update(world, shadows_, camera.position, time, life.eaterPosition, life.eaterReach);
+	if (settings.shadows) shadows_.updatePanels(world, camera.position);
+	lightGrid_.update(world, settings.shadows ? &shadows_ : NULL, camera.position, time, life.eaterPosition, life.eaterReach);
 	const glm::ivec2 gridCorner = lightGrid_.corner();
 
 	// The flashlight, and its shadow map, seen from the light looking where the camera looks
@@ -489,8 +489,10 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	const glm::mat4 flashlightViewProjection =
 		glm::perspective(glm::radians(2.0f * flashlightConeDegrees + 4.0f), 1.0f, flashlightNear, flashlightFar)
 		* glm::lookAt(flashlightPosition, flashlightPosition + forward, glm::cross(right, forward));
-	if (settings.flashlight) {
+	if (settings.flashlight && settings.shadows) {
 		shadows_.drawFlashlight(world, flashlightViewProjection, [&] { drawSkinned(skinned, skinnedShadowProgram_, flashlightViewProjection); });
+	} else if (settings.flashlight) {
+		shadows_.clearFlashlight();
 	}
 	timers_.end();
 

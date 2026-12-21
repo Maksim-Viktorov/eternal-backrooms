@@ -34,6 +34,8 @@ public:
 	// Draw the flashlight's shadow map, seen through lightViewProjection: the maze, then what drawMore draws, with the
 	// map bound and set up the same way (the things that move, which the renderer draws)
 	void drawFlashlight(const World &world, const glm::mat4 &lightViewProjection, const std::function<void()> &drawMore);
+	// Empty the flashlight's shadow map, so that nothing is in its shadow (when the shadow maps are off)
+	void clearFlashlight();
 
 	// A depth texture set up for hardware depth comparison (sampler2DShadow)
 	GLuint flashlightMap() const { return flashlightDepth_; }

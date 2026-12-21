@@ -33,7 +33,7 @@ LightGrid::~LightGrid() {
 	glDeleteTextures(1, &texture_);
 }
 
-void LightGrid::update(const World &world, const Shadows &shadows, glm::vec3 centre, float time, glm::vec3 eaterPosition, float eaterReach) {
+void LightGrid::update(const World &world, const Shadows *shadows, glm::vec3 centre, float time, glm::vec3 eaterPosition, float eaterReach) {
 	// The grid is centred on the cell that `centre` is in
 	glm::ivec2 centreCell((int)std::floor(centre.x / cellSize), (int)std::floor(centre.z / cellSize));
 	corner_ = centreCell - glm::ivec2(size / 2);
@@ -57,7 +57,7 @@ void LightGrid::update(const World &world, const Shadows &shadows, glm::vec3 cen
 						const glm::vec2 panel = (glm::vec2(corner_ + glm::ivec2(gx, gz)) + glm::vec2(0.5f, 0.375f)) * cellSize;
 						texel.r *= Uneaten(glm::length(panel - glm::vec2(eaterPosition.x, eaterPosition.z)), eaterReach, layout->flicker[z][x], time);
 					}
-					if (texel.r > 0.0f) texel.g = 1.0f + shadows.panelSlot(world, corner_ + glm::ivec2(gx, gz));
+					if (texel.r > 0.0f && shadows != NULL) texel.g = 1.0f + shadows->panelSlot(world, corner_ + glm::ivec2(gx, gz));
 					texel.b = (layout->wallX[z][x] ? 1.0f : 0.0f) + (layout->wallZ[z][x] ? 2.0f : 0.0f);
 				}
 			}
