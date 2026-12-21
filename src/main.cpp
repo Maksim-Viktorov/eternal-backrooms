@@ -992,14 +992,18 @@ int main(int argc, char **argv)
 		{
 			std::stringstream stats;
 			// Lines of at most about 56 letters, so that the stats and the help fit side by side in a 16:9 window
-			stats << std::fixed << std::setprecision(1) << "Frames per second: " << shownFps << " (" << (shownFps > 0.0f ? 1000.0f / shownFps : 0.0f) << " ms a frame)\nGPU ms:";
+			// The frame rate and the light probes' rates are measured over 2 s, for the title: until then, "measuring"
+			stats << std::fixed << std::setprecision(1) << "Frames per second: ";
+			if (shownFps > 0.0f) stats << shownFps << " (" << 1000.0f / shownFps << " ms a frame)";
+			else stats << "measuring";
+			stats << "\nGPU ms:";
 			for (int pass = 0; pass < GpuTimers::passCount; ++pass)
 			{
 				stats << (pass == 4 ? "\n  " : pass > 0 ? ", " : " ") << GpuTimers::Name((GpuTimers::Pass)pass) << " " << renderer->timers().recentMs((GpuTimers::Pass)pass);
 			}
 			const Specular &rt = renderer->specular();
 			if (renderSettings.rayTracing && rt.layerMs() > 0.0f) stats << "\nRay tracing: " << rt.layerMs() << " ms on the CPU at 1/" << rt.scale() << " size,\n  " << rt.rays() / (rt.layerMs() * 1000.0f) << " million rays a second";
-			if (renderSettings.gi) stats << "\nLight probes: " << std::setprecision(0) << shownProbeUpdates << " updated a second,\n  " << std::setprecision(2) << shownProbeRays / 1e6f << " million rays a second" << std::setprecision(1);
+			if (renderSettings.gi && shownFps > 0.0f) stats << "\nLight probes: " << std::setprecision(0) << shownProbeUpdates << " updated a second,\n  " << std::setprecision(2) << shownProbeRays / 1e6f << " million rays a second" << std::setprecision(1);
 			const ChunkCoord here = world->origin();
 			const ChunkLayout *layout = world->layoutAt(here);
 			stats << "\nChunk (" << here.x << ", " << here.z << "), " << player.position.x << " m east and " << player.position.z << " m south in it"
