@@ -193,3 +193,15 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(creature_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME creatures COMMAND creature_test)
+
+# Tests for the sound: the sounds made in code
+add_executable(audio_test
+	tests/audio_test.cpp
+	src/audio/synth.cpp
+)
+target_include_directories(audio_test PRIVATE src/)
+target_include_directories(audio_test SYSTEM PRIVATE external/)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(audio_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME audio COMMAND audio_test)
