@@ -32,12 +32,14 @@ void GpuTimers::endFrame() {
 	for (int pass = 0; pass < passCount; ++pass) {
 		if (!asked_[frame_][pass]) {
 			recent_[pass] *= 0.95f;    // a pass that was skipped, such as ambient occlusion turned off, fades to 0
+			last_[pass] = 0.0f;
 			continue;
 		}
 		GLuint64 nanoseconds = 0;
 		glGetQueryObjectui64v(queries_[frame_][pass], GL_QUERY_RESULT, &nanoseconds);
 		asked_[frame_][pass] = false;
 		float ms = (float)(nanoseconds / 1.0e6);
+		last_[pass] = ms;
 		recent_[pass] = count_[pass] == 0 ? ms : recent_[pass] * 0.95f + ms * 0.05f;
 		slowest_[pass] = std::max(slowest_[pass], ms);
 		total_[pass] += ms;

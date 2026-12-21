@@ -65,6 +65,7 @@ A caption at the bottom of the window says what a key has just changed, for two 
 | `--screenshot file.png [--frames n]` | Draw n frames (1 if not given) in a hidden window, save the last one as a PNG file, and quit |
 | `--rt-compare file.png [--frames n]` | As `--screenshot`, without ambient occlusion and ray tracing; then trace and shade the same picture on the CPU, print how far it is from the GPU's, and save both side by side with their difference |
 | `--flight-test` | Fly east through walls for two minutes, teleport, make a new maze, print the slowest frame, the GPU time of each pass, the ray tracer's time and speed, the light probes' update rate and the sound thread's load, and quit |
+| `--benchmark file.csv` | Walk the camera path from the start through the `corridor` and `props` viewpoints and back, in a hidden window; save every frame's time and the GPU's passes in a CSV file, print the frame rate and the frame times' spread, and quit |
 | `--stats` | Start with the stats shown |
 | `--mute` | Start with the sound off |
 | `--sound-file file.wav` | With `--screenshot` or `--flight-test`: mix the sound of the frames drawn, in step with them, and save it as a WAV file |

@@ -21,6 +21,7 @@ public:
 
 	static const char *Name(Pass pass);
 	float recentMs(Pass pass) const { return recent_[pass]; }        // smoothed over about the last second
+	float lastMs(Pass pass) const { return last_[pass]; }            // in the latest frame answered (0 if skipped there)
 	float averageMs(Pass pass) const { return count_[pass] > 0 ? (float)(total_[pass] / count_[pass]) : 0.0f; }    // since the start
 	float slowestMs(Pass pass) const { return slowest_[pass]; }      // since the start
 
@@ -30,7 +31,7 @@ private:
 	bool asked_[framesInFlight][passCount] = {};
 	int frame_ = 0;
 	Pass current_ = passCount;
-	float recent_[passCount] = {}, slowest_[passCount] = {};
+	float recent_[passCount] = {}, last_[passCount] = {}, slowest_[passCount] = {};
 	double total_[passCount] = {};
 	int count_[passCount] = {};
 };

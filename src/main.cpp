@@ -21,10 +21,13 @@
 #include <world/hash.h>
 #include <world/world.h>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -85,6 +88,9 @@
 //                                        side by side with their difference
 //   --flight-test                        fly east through walls for 2 minutes, teleport, fly 5 s, make a new maze,
 //                                        fly 5 s more, in a hidden window and 1/60 s steps; print the slowest frame, quit
+//   --benchmark file.csv                 walk the camera path from the start through the corridor and the props
+//                                        viewpoints and back, in a hidden window and 1/60 s steps; save every frame's
+//                                        time and the GPU's passes as a CSV file; print the averages, quit
 //   --stats                              start with the stats shown
 //   --mute                               start with the sound off
 //   --sound-file file.wav                with --screenshot or --flight-test: mix the sound of the frames drawn, in step
@@ -182,6 +188,14 @@ struct FlightTest {
 	uint64_t probeUpdatesFrom = 0, probeRaysFrom = 0;    // updates and rays by then
 };
 static FlightTest flight;
+
+// The benchmark (--benchmark): a walk along the camera path, every frame timed
+struct Benchmark {
+	const char *file = NULL;
+	std::ofstream csv;
+	std::vector<double> frameMs;    // each frame's time, the first (startup) left out
+};
+static Benchmark benchmark;
 
 // Named viewpoints, so that a screenshot can be taken again from exactly the same place. They are measured in metres
 // from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed;
@@ -407,12 +421,13 @@ int main(int argc, char **argv)
 		}
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
+		else if (arg == "--benchmark" && i + 1 < argc) benchmark.file = argv[++i];
 		else if (arg == "--stats") showStats = true;
 		else if (arg == "--mute") muted = true;
 		else if (arg == "--sound-file" && i + 1 < argc) soundFile = argv[++i];
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--benchmark file.csv] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
 			return 1;
 		}
 	}
@@ -420,6 +435,25 @@ int main(int argc, char **argv)
 	{
 		std::cerr << "--sound-file needs --screenshot or --flight-test, which draw in step with the sound" << std::endl;
 		return 1;
+	}
+	if (benchmark.file != NULL)
+	{
+		benchmark.csv.open(benchmark.file);
+		if (!benchmark.csv)
+		{
+			std::cerr << "Could not write " << benchmark.file << std::endl;
+			return 1;
+		}
+		// One line a frame: its number, the game time, the whole frame's time, each GPU pass's time (in the frame three
+		// frames earlier, whose timer answers have come) and the ray tracer's time on the CPU, all in milliseconds
+		benchmark.csv << "frame,seconds,frame_ms";
+		for (int pass = 0; pass < GpuTimers::passCount; ++pass)
+		{
+			std::string name = GpuTimers::Name((GpuTimers::Pass)pass);
+			for (char &c : name) c = c == ' ' || c == '-' ? '_' : (char)std::tolower(c);    // "G-buffer" as g_buffer
+			benchmark.csv << ",gpu_" << name << "_ms";
+		}
+		benchmark.csv << ",ray_tracing_ms\n";
 	}
 
 	if (compareWithCpu)
@@ -440,8 +474,8 @@ int main(int argc, char **argv)
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // For MacOS
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-	// A screenshot or the flight test is drawn in a hidden window, so nothing appears on the screen
-	const bool hidden = screenshotFile != NULL || flight.on;
+	// A screenshot, the flight test and the benchmark are drawn in a hidden window, so nothing appears on the screen
+	const bool hidden = screenshotFile != NULL || flight.on || benchmark.file != NULL;
 	if (hidden) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
@@ -554,7 +588,8 @@ int main(int argc, char **argv)
 	float pathDistance = 0.0f, pathSpeed = 1.5f;
 	glm::vec2 pathShift(0.0f);
 
-	int framesDrawn = 0;
+	int framesDrawn = 0;    // for --screenshot
+	long frameNumber = 0;   // every frame, from 0
 	int exitCode = 0;
 	float shownFps = 0.0f, shownSoundLoad = 0.0f, shownProbeUpdates = 0.0f, shownProbeRays = 0.0f;    // as last measured for the title, for the stats
 	float simulatedTime = 0.0f;    // seconds of game time, for the flickering panels
@@ -641,10 +676,12 @@ int main(int argc, char **argv)
 			++flight.bordersCrossed;
 		}
 
-		// Build, upload and free chunks around the player. A screenshot builds everything in sight at once.
-		world->update(screenshotFile != NULL);
+		// Build, upload and free chunks around the player. A screenshot builds everything in sight at once, as the
+		// benchmark does in its first frame.
+		world->update(screenshotFile != NULL || (benchmark.file != NULL && frameNumber == 0));
 
-		// The camera path: C starts one to a far cell, or stops the one playing
+		// The camera path: C starts one to a far cell, or stops the one playing; the benchmark walks its route once
+		// from the first frame
 		if (cameraPathPressed)
 		{
 			cameraPathPressed = false;
@@ -653,6 +690,16 @@ int main(int argc, char **argv)
 			onPath = onPath && !cameraPath.empty();
 			Caption(onPath ? "Camera path: a Catmull-Rom spline through the cells of an A* route" : "Camera path: off");
 			pathSpeed = 1.5f;
+			pathDistance = 0.0f;
+			pathShift = glm::vec2(0.0f);
+		}
+		if (benchmark.file != NULL && frameNumber == 0)
+		{
+			const Pose *corridor = FindPose("corridor"), *props = FindPose("props");
+			cameraPath = PathThroughMaze(maze, player.position, { glm::vec2(corridor->x, corridor->z), glm::vec2(props->x, props->z), glm::vec2(pose->x, pose->z) });
+			std::cout << "Benchmark: walking " << cameraPath.length() << " m at 1.4 m/s" << std::endl;
+			onPath = true;
+			pathSpeed = walkSpeed;
 			pathDistance = 0.0f;
 			pathShift = glm::vec2(0.0f);
 		}
@@ -701,7 +748,8 @@ int main(int argc, char **argv)
 			if (pathDistance >= cameraPath.length())
 			{
 				onPath = false;
-				Caption("Camera path: the end");
+				if (benchmark.file != NULL) glfwSetWindowShouldClose(window, GL_TRUE);
+				else Caption("Camera path: the end");
 			}
 		}
 		else
@@ -849,7 +897,7 @@ int main(int argc, char **argv)
 		}
 		if (showHelp) overlay->add(helpText, Overlay::Place::TopRight);
 		if (paused) overlay->add("Time paused (P)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
-		if (onPath) overlay->add("Camera path (C)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
+		if (onPath && benchmark.file == NULL) overlay->add("Camera path (C)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
 		overlay->draw(sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
@@ -925,6 +973,18 @@ int main(int argc, char **argv)
 			}
 		}
 
+		// The benchmark times each whole frame too, as the flight test does; the first is startup
+		if (benchmark.file != NULL && frameNumber > 0)
+		{
+			glFinish();
+			const double took = glfwGetTime() - now;
+			benchmark.frameMs.push_back(1000.0 * took);
+			benchmark.csv << frameNumber << "," << simulatedTime << "," << 1000.0 * took;
+			for (int pass = 0; pass < GpuTimers::passCount; ++pass) benchmark.csv << "," << renderer->timers().lastMs((GpuTimers::Pass)pass);
+			benchmark.csv << "," << renderer->specular().layerMs() << "\n";
+		}
+		++frameNumber;
+
 		// Swap buffers
 		glfwSwapBuffers(window);
 		glfwPollEvents();
@@ -965,6 +1025,29 @@ int main(int argc, char **argv)
 
 	} // Check if the ESC key was pressed or the window was closed
 	while (!glfwWindowShouldClose(window));
+
+	// The benchmark's summary: the frame rate, the frame times' spread, and the GPU's passes
+	if (benchmark.file != NULL && !benchmark.frameMs.empty())
+	{
+		std::vector<double> sorted = benchmark.frameMs;
+		std::sort(sorted.begin(), sorted.end());
+		double sum = 0.0;
+		for (double ms : sorted) sum += ms;
+		auto percentile = [&](double p) { return sorted[std::min(sorted.size() - 1, (size_t)(p * sorted.size()))]; };
+		const double mean = sum / sorted.size();
+		std::cout << std::fixed << std::setprecision(2) << "Benchmark: " << sorted.size() << " frames, " << 1000.0 / mean
+		          << " frames per second on average; frame time mean " << mean << " ms, median " << percentile(0.5)
+		          << " ms, 95% within " << percentile(0.95) << " ms, 99% within " << percentile(0.99) << " ms, slowest "
+		          << sorted.back() << " ms\nGPU time per pass on average:";
+		double gpu = 0.0;
+		for (int pass = 0; pass < GpuTimers::passCount; ++pass)
+		{
+			const float ms = renderer->timers().averageMs((GpuTimers::Pass)pass);
+			gpu += ms;
+			std::cout << "  " << GpuTimers::Name((GpuTimers::Pass)pass) << " " << ms;
+		}
+		std::cout << "  (all " << gpu << " ms)\nSaved every frame in " << benchmark.file << std::endl;
+	}
 
 	// Clean up: the sound first, and the maze and the renderer while their GPU objects can still be freed
 	soundscape.reset();
