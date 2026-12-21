@@ -906,6 +906,14 @@ int main(int argc, char **argv)
 			MoveToCellMiddle(player, world->seed(), to);
 			camera.yaw = 6.2831853f * unit(wakeRandom);
 			std::cout << "Caught by the Hollow. You wake " << (int)(chunks * chunkSize) << " m away, in chunk (" << to.x << ", " << to.z << ")" << std::endl;
+			// A camera path that was playing leads through the maze left behind, so it stops; if it was the benchmark's
+			// walk, the benchmark ends here
+			if (onPath && benchmark.file != NULL)
+			{
+				std::cout << "Benchmark: the Hollow caught the camera, so the walk ends here" << std::endl;
+				glfwSetWindowShouldClose(window, GL_TRUE);
+			}
+			onPath = false;
 		}
 
 		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
