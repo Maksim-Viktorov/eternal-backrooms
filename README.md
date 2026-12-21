@@ -68,6 +68,8 @@ They are placed in 3D, so the Hollow is heard from where it is.
 
 Music is optional and not included: put two tracks named `music_calm` and `music_tense` (`.mp3`, `.flac` or `.wav`) in `assets/audio/`, and the game cross-fades between them as the tension rises.
 
+`tools/record_video.sh` records the game's window and the computer's sound to an mp4 (with no arguments, a 10 s test).
+
 ## Credits
 
 Textures, all CC0 (public domain) from [ambientCG](https://ambientcg.com), prepared by `tools/prepare_textures.sh`:
