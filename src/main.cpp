@@ -98,6 +98,9 @@
 //   --soak minutes                       glide from far cell to far cell along camera paths for this many minutes of
 //                                        game time, teleporting every 2 minutes and making a new maze every 5, in a
 //                                        hidden window; print the memory used and the chunks loaded every 30 s, quit
+//   --resize-test                        draw 20 frames at each of 9 sizes in turn, from 1 x 1 to 2560 x 1440 and back
+//                                        to 1280 x 720, in a hidden window; print the OpenGL errors, quit (with
+//                                        --screenshot file.png --frames 180, save the last frame)
 //   --stats                              start with the stats shown
 //   --mute                               start with the sound off
 //   --sound-file file.wav                with --screenshot or --flight-test: mix the sound of the frames drawn, in step
@@ -213,6 +216,17 @@ struct Soak {
 	double slowest = 0.0;
 };
 static Soak soak;
+
+// The resize test (--resize-test): the picture changes size every 20 frames, through sizes a window can be dragged to,
+// odd ones and a single pixel among them, and back; any OpenGL error fails it
+struct ResizeTest {
+	bool on = false;
+	int errors = 0;
+};
+static ResizeTest resizeTest;
+static const glm::ivec2 resizeTestSizes[] = { glm::ivec2(1280, 720), glm::ivec2(640, 360), glm::ivec2(1917, 1083), glm::ivec2(320, 200),
+	glm::ivec2(2560, 1440), glm::ivec2(64, 36), glm::ivec2(1, 1), glm::ivec2(1001, 333), glm::ivec2(1280, 720) };
+static const int resizeTestFrames = 20;    // drawn at each size
 
 // The program's resident memory in megabytes, from /proc on Linux (0 elsewhere)
 static double ResidentMegabytes()
@@ -451,6 +465,7 @@ int main(int argc, char **argv)
 		}
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
+		else if (arg == "--resize-test") resizeTest.on = true;
 		else if (arg == "--benchmark" && i + 1 < argc) benchmark.file = argv[++i];
 		else if (arg == "--soak" && i + 1 < argc && std::atof(argv[i + 1]) > 0.0) soak.minutes = (float)std::atof(argv[++i]);
 		else if (arg == "--stats") showStats = true;
@@ -458,7 +473,7 @@ int main(int argc, char **argv)
 		else if (arg == "--sound-file" && i + 1 < argc) soundFile = argv[++i];
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--benchmark file.csv] [--soak minutes] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--resize-test] [--benchmark file.csv] [--soak minutes] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
 			return 1;
 		}
 	}
@@ -506,7 +521,7 @@ int main(int argc, char **argv)
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
 	// A screenshot and the tests are drawn in a hidden window, so nothing appears on the screen
-	const bool hidden = screenshotFile != NULL || flight.on || benchmark.file != NULL || soak.minutes > 0.0f;
+	const bool hidden = screenshotFile != NULL || flight.on || resizeTest.on || benchmark.file != NULL || soak.minutes > 0.0f;
 	if (hidden) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
@@ -638,6 +653,27 @@ int main(int argc, char **argv)
 		{
 			glfwWaitEvents();
 			continue;
+		}
+
+		// The resize test draws at its sizes in turn instead of the window's, into the hidden window's FBO made that size
+		if (resizeTest.on)
+		{
+			const int step = (int)(frameNumber / resizeTestFrames);
+			if (step == (int)(sizeof(resizeTestSizes) / sizeof(resizeTestSizes[0])))
+			{
+				glfwSetWindowShouldClose(window, GL_TRUE);
+				continue;
+			}
+			width = resizeTestSizes[step].x;
+			height = resizeTestSizes[step].y;
+			if (frameNumber % resizeTestFrames == 0)
+			{
+				std::cout << "Resize test: drawing at " << width << " x " << height << std::endl;
+				glBindRenderbuffer(GL_RENDERBUFFER, sceneColorBuffer);
+				glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+				glBindRenderbuffer(GL_RENDERBUFFER, sceneDepthBuffer);
+				glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
+			}
 		}
 
 		double now = glfwGetTime();
@@ -972,6 +1008,16 @@ int main(int argc, char **argv)
 		if (onPath && benchmark.file == NULL && soak.minutes <= 0.0f) overlay->add("Camera path (C)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
 		overlay->draw(sceneFBO, width, height);
 
+		// The resize test: any OpenGL error in the frame fails it
+		if (resizeTest.on)
+		{
+			for (GLenum error = glGetError(); error != GL_NO_ERROR; error = glGetError())
+			{
+				++resizeTest.errors;
+				std::cerr << "OpenGL error 0x" << std::hex << error << std::dec << " in frame " << frameNumber << ", at " << width << " x " << height << std::endl;
+			}
+		}
+
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)
 		{
@@ -1102,6 +1148,12 @@ int main(int argc, char **argv)
 
 	} // Check if the ESC key was pressed or the window was closed
 	while (!glfwWindowShouldClose(window));
+
+	if (resizeTest.on)
+	{
+		std::cout << "Resize test: " << frameNumber << " frames, " << resizeTest.errors << " OpenGL errors" << std::endl;
+		if (resizeTest.errors > 0) exitCode = 1;
+	}
 
 	// The benchmark's summary: the frame rate, the frame times' spread, and the GPU's passes
 	if (benchmark.file != NULL && !benchmark.frameMs.empty())
