@@ -42,6 +42,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | 9 | The creatures' skeletons over the picture, or not |
 | 0 | The stats: frames per second, GPU time per pass, the ray tracer, the chunk you are in, the Hollow, the sound |
 | F1 | Help: every key |
+| F12 | Save a screenshot (without the text over it) in the folder the program runs from |
 | Tab | Release or capture the mouse |
 | Esc | Quit |
 

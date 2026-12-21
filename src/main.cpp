@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -60,6 +61,7 @@
 //   9                   the creatures' skeletons over the picture, or not
 //   0                   the stats: frame rate, GPU time per pass, the ray tracer, where you are, the Hollow
 //   F1                  help: every key
+//   F12                 save a screenshot in the folder the program runs from
 //   Esc                 quit
 //
 // Developer options
@@ -144,13 +146,14 @@ static const char *helpText =
 	"9: skeletons\n"
 	"0: stats\n"
 	"F1: this help\n"
+	"F12: screenshot\n"
 	"Tab: release the mouse\n"
 	"Esc: quit";
 
 // Time stands still (key P): the Hollow, the plants, the moths and the panels stop, while the player can still move
 static bool paused = false;
-// The H key was pressed: the main loop sends the Hollow
-static bool callHollowPressed = false;
+// More keys for the main loop: send the Hollow (H), save a screenshot (F12)
+static bool callHollowPressed = false, screenshotPressed = false;
 
 // What the renderer draws besides the maze: the flashlight (key F), ambient occlusion (key 1), bloom (key 2), and
 // which debug view (key 6)
@@ -724,6 +727,17 @@ int main(int argc, char **argv)
 			if (soundFile != NULL && !audio->mixToFile(soundFile, deltaTime)) exitCode = 1;
 		}
 
+		// F12: the picture as drawn, without the text over it, into the folder the program runs from
+		if (screenshotPressed)
+		{
+			screenshotPressed = false;
+			char name[64];
+			const std::time_t stamp = std::time(NULL);
+			std::strftime(name, sizeof(name), "backrooms-%Y%m%d-%H%M%S.png", std::localtime(&stamp));
+			glBindFramebuffer(GL_FRAMEBUFFER, sceneFBO);
+			if (SaveScreenshot(name, width, height)) Caption(std::string("Screenshot saved: ") + name);
+		}
+
 		// The text over the picture: a caption for 2 s after a key changes something, fading out over its last half
 		// second; the stats (0) and the help (F1)
 		const double captionAge = glfwGetTime() - captionAt;
@@ -956,6 +970,7 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 	}
 	if (key == GLFW_KEY_0) showStats = !showStats;
 	if (key == GLFW_KEY_F1) showHelp = !showHelp;
+	if (key == GLFW_KEY_F12) screenshotPressed = true;
 
 	if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 		glfwSetWindowShouldClose(window, GL_TRUE);
