@@ -153,3 +153,53 @@ void SolveCcd(std::vector<glm::vec3> &points, glm::vec3 target, int passes, floa
 		}
 	}
 }
+
+Animator::Animator(const SkinnedModel &model) : model_(model) {}
+
+void Animator::reset() {
+	now_ = before_ = Playing();
+	fade_ = faded_ = 0.0f;
+}
+
+void Animator::play(const Clip *clip, const Stride *stride, bool loop, float fade) {
+	if (clip == now_.clip && !finished()) return;
+	before_ = now_;
+	now_ = Playing();
+	now_.clip = clip;
+	now_.stride = stride;
+	now_.loop = loop;
+	fade_ = before_.clip != NULL ? fade : 0.0f;
+	faded_ = 0.0f;
+}
+
+bool Animator::finished() const {
+	return now_.clip != NULL && !now_.loop && now_.time >= now_.clip->duration;
+}
+
+float Animator::advance(float dt, float rate) {
+	// How far a clip's stride carries the body as it plays on from where it is
+	auto step = [&](Playing &p) {
+		if (p.clip == NULL) return 0.0f;
+		const float from = p.time;
+		p.time += dt * rate;
+		if (!p.loop) p.time = std::min(p.time, p.clip->duration);
+		return p.stride != NULL ? p.stride->between(from, p.time) : 0.0f;
+	};
+	const float movedBefore = step(before_), movedNow = step(now_);
+	faded_ += dt;
+	const float w = fade_ > 0.0f ? std::min(faded_ / fade_, 1.0f) : 1.0f;
+	return glm::mix(movedBefore, movedNow, w);
+}
+
+void Animator::matrices(std::vector<glm::mat4> &global, std::vector<glm::mat4> &skinning) const {
+	SkeletonPose pose = RestPose(model_);
+	if (now_.clip != NULL) SampleClip(*now_.clip, now_.time, now_.loop, pose);
+	const float w = fade_ > 0.0f ? std::min(faded_ / fade_, 1.0f) : 1.0f;
+	if (before_.clip != NULL && w < 1.0f) {
+		SkeletonPose old = RestPose(model_);
+		SampleClip(*before_.clip, before_.time, before_.loop, old);
+		BlendPoses(old, pose, w, pose);
+	}
+	JointTransforms(model_, pose, global);
+	SkinningMatrices(model_, global, skinning);
+}

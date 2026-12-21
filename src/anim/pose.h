@@ -61,3 +61,41 @@ Stride MeasureStride(const SkinnedModel &model, const Clip &clip, const std::vec
 // joint nearest the tip back to the root, by the turn that points the tip at the target from there, but by at most
 // maxTurn radians, so the chain bends gradually and stays smooth. The segments keep their lengths.
 void SolveCcd(std::vector<glm::vec3> &points, glm::vec3 target, int passes, float maxTurn);
+
+// Plays a model's clips on one character: the clip it plays now, cross-faded from the one before, at a rate the
+// character chooses. A locomotion clip comes with its stride, which turns how far the clip has played into how far the
+// character moves, so its feet stay planted.
+class Animator {
+public:
+	explicit Animator(const SkinnedModel &model);
+
+	// Stop playing: the rest pose, with nothing to fade from
+	void reset();
+
+	// Switch to a clip, fading the one playing now out over `fade` seconds. Playing the clip that plays already
+	// changes nothing, unless it does not loop and has finished: then it starts again.
+	void play(const Clip *clip, const Stride *stride, bool loop, float fade);
+
+	// Move on by dt seconds, the clip running at `rate` times its own speed. Returns how far the body moved over the
+	// ground, in the model's units (during a fade, the two clips' strides blended as their poses are).
+	float advance(float dt, float rate);
+
+	// The blended pose's skinning matrices, and its joints' transforms in the model's space
+	void matrices(std::vector<glm::mat4> &global, std::vector<glm::mat4> &skinning) const;
+
+	const Clip *clip() const { return now_.clip; }
+	float time() const { return now_.time; }                  // seconds into the clip playing now
+	bool finished() const;                                     // a clip that does not loop has reached its end
+
+private:
+	struct Playing {
+		const Clip *clip = NULL;
+		const Stride *stride = NULL;
+		bool loop = true;
+		float time = 0.0f;
+	};
+
+	const SkinnedModel &model_;
+	Playing now_, before_;
+	float fade_ = 0.0f, faded_ = 0.0f;    // how long the fade lasts, and how far it has gone
+};
