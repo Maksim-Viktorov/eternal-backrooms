@@ -36,6 +36,10 @@
 #include <string>
 #include <vector>
 
+#ifdef __linux__
+#include <unistd.h>    // sysconf, for the soak test's memory
+#endif
+
 // Eternal Backrooms
 //
 // An endless maze, built around you as you walk (src/world/). For now it is lit by a soft placeholder light;
@@ -91,6 +95,9 @@
 //   --benchmark file.csv                 walk the camera path from the start through the corridor and the props
 //                                        viewpoints and back, in a hidden window and 1/60 s steps; save every frame's
 //                                        time and the GPU's passes as a CSV file; print the averages, quit
+//   --soak minutes                       glide from far cell to far cell along camera paths for this many minutes of
+//                                        game time, teleporting every 2 minutes and making a new maze every 5, in a
+//                                        hidden window; print the memory used and the chunks loaded every 30 s, quit
 //   --stats                              start with the stats shown
 //   --mute                               start with the sound off
 //   --sound-file file.wav                with --screenshot or --flight-test: mix the sound of the frames drawn, in step
@@ -196,6 +203,29 @@ struct Benchmark {
 	std::vector<double> frameMs;    // each frame's time, the first (startup) left out
 };
 static Benchmark benchmark;
+
+// The soak test (--soak): long, varied running, to show that the memory and the chunks loaded stay flat
+struct Soak {
+	float minutes = 0.0f;
+	float nextTeleport = 120.0f, nextMaze = 300.0f, nextLog = 0.0f;    // in seconds of game time
+	double firstMegabytes = 0.0, mostMegabytes = 0.0;
+	int mostChunks = 0, slowFrames = 0;
+	double slowest = 0.0;
+};
+static Soak soak;
+
+// The program's resident memory in megabytes, from /proc on Linux (0 elsewhere)
+static double ResidentMegabytes()
+{
+#ifdef __linux__
+	std::ifstream statm("/proc/self/statm");
+	long pages = 0, resident = 0;
+	statm >> pages >> resident;
+	return resident * (double)sysconf(_SC_PAGESIZE) / (1024.0 * 1024.0);
+#else
+	return 0.0;
+#endif
+}
 
 // Named viewpoints, so that a screenshot can be taken again from exactly the same place. They are measured in metres
 // from the corner of the spawn chunk, where the showcase room fills [0, 10] x [0, 10] m whatever the seed;
@@ -422,12 +452,13 @@ int main(int argc, char **argv)
 		else if (arg == "--frames" && i + 1 < argc && std::atoi(argv[i + 1]) > 0) screenshotFrames = std::atoi(argv[++i]);
 		else if (arg == "--flight-test") flight.on = true;
 		else if (arg == "--benchmark" && i + 1 < argc) benchmark.file = argv[++i];
+		else if (arg == "--soak" && i + 1 < argc && std::atof(argv[i + 1]) > 0.0) soak.minutes = (float)std::atof(argv[++i]);
 		else if (arg == "--stats") showStats = true;
 		else if (arg == "--mute") muted = true;
 		else if (arg == "--sound-file" && i + 1 < argc) soundFile = argv[++i];
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--benchmark file.csv] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--benchmark file.csv] [--soak minutes] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
 			return 1;
 		}
 	}
@@ -474,8 +505,8 @@ int main(int argc, char **argv)
 	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE); // For MacOS
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-	// A screenshot, the flight test and the benchmark are drawn in a hidden window, so nothing appears on the screen
-	const bool hidden = screenshotFile != NULL || flight.on || benchmark.file != NULL;
+	// A screenshot and the tests are drawn in a hidden window, so nothing appears on the screen
+	const bool hidden = screenshotFile != NULL || flight.on || benchmark.file != NULL || soak.minutes > 0.0f;
 	if (hidden) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
@@ -620,6 +651,39 @@ int main(int argc, char **argv)
 		const float lifeTime = paused ? 0.0f : deltaTime;
 		simulatedTime += lifeTime;
 
+		// The soak test: a teleport every 2 minutes and a new maze every 5, and every 30 s a line on the memory used
+		if (soak.minutes > 0.0f)
+		{
+			if (simulatedTime >= soak.nextTeleport)
+			{
+				soak.nextTeleport += 120.0f;
+				teleportPressed = true;
+			}
+			if (simulatedTime >= soak.nextMaze)
+			{
+				soak.nextMaze += 300.0f;
+				newSeedPressed = true;
+			}
+			if (simulatedTime >= soak.nextLog)
+			{
+				soak.nextLog += 30.0f;
+				const double megabytes = ResidentMegabytes();
+				if (soak.firstMegabytes == 0.0) soak.firstMegabytes = megabytes;
+				soak.mostMegabytes = std::max(soak.mostMegabytes, megabytes);
+				soak.mostChunks = std::max(soak.mostChunks, world->chunksLoaded());
+				std::cout << std::fixed << std::setprecision(1) << "Soak at " << simulatedTime / 60.0f << " min: " << megabytes
+				          << " MB in memory, " << world->chunksLoaded() << " chunks loaded (" << world->chunksBuilt() << " built, "
+				          << world->chunksFreed() << " freed), slowest frame so far " << soak.slowest * 1000.0 << " ms" << std::endl;
+			}
+			if (simulatedTime >= 60.0f * soak.minutes)
+			{
+				std::cout << "Soak test: " << soak.minutes << " minutes of game time. Memory " << soak.firstMegabytes << " MB at the start, "
+				          << ResidentMegabytes() << " MB at the end, " << soak.mostMegabytes << " MB at most; at most " << soak.mostChunks
+				          << " chunks loaded; frames over 50 ms: " << soak.slowFrames << std::endl;
+				glfwSetWindowShouldClose(window, GL_TRUE);
+			}
+		}
+
 		// The flight test presses T after 2 minutes of flying, and G 5 s later
 		if (flight.on && !flight.teleported && simulatedTime >= flight.teleportAt)
 		{
@@ -681,7 +745,7 @@ int main(int argc, char **argv)
 		world->update(screenshotFile != NULL || (benchmark.file != NULL && frameNumber == 0));
 
 		// The camera path: C starts one to a far cell, or stops the one playing; the benchmark walks its route once
-		// from the first frame
+		// from the first frame; the soak test runs from one far cell to the next
 		if (cameraPathPressed)
 		{
 			cameraPathPressed = false;
@@ -700,6 +764,14 @@ int main(int argc, char **argv)
 			std::cout << "Benchmark: walking " << cameraPath.length() << " m at 1.4 m/s" << std::endl;
 			onPath = true;
 			pathSpeed = walkSpeed;
+			pathDistance = 0.0f;
+			pathShift = glm::vec2(0.0f);
+		}
+		if (soak.minutes > 0.0f && !onPath)
+		{
+			cameraPath = PathToFarCell(maze, player.position);
+			onPath = !cameraPath.empty();
+			pathSpeed = runSpeed;
 			pathDistance = 0.0f;
 			pathShift = glm::vec2(0.0f);
 		}
@@ -749,7 +821,7 @@ int main(int argc, char **argv)
 			{
 				onPath = false;
 				if (benchmark.file != NULL) glfwSetWindowShouldClose(window, GL_TRUE);
-				else Caption("Camera path: the end");
+				else if (soak.minutes <= 0.0f) Caption("Camera path: the end");
 			}
 		}
 		else
@@ -897,7 +969,7 @@ int main(int argc, char **argv)
 		}
 		if (showHelp) overlay->add(helpText, Overlay::Place::TopRight);
 		if (paused) overlay->add("Time paused (P)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
-		if (onPath && benchmark.file == NULL) overlay->add("Camera path (C)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
+		if (onPath && benchmark.file == NULL && soak.minutes <= 0.0f) overlay->add("Camera path (C)", Overlay::Place::TopRight, glm::vec4(1.0f, 0.85f, 0.6f, 1.0f));
 		overlay->draw(sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
@@ -973,15 +1045,20 @@ int main(int argc, char **argv)
 			}
 		}
 
-		// The benchmark times each whole frame too, as the flight test does; the first is startup
-		if (benchmark.file != NULL && frameNumber > 0)
+		// The benchmark and the soak test time each whole frame too, as the flight test does; the first is startup
+		if ((benchmark.file != NULL || soak.minutes > 0.0f) && frameNumber > 0)
 		{
 			glFinish();
 			const double took = glfwGetTime() - now;
-			benchmark.frameMs.push_back(1000.0 * took);
-			benchmark.csv << frameNumber << "," << simulatedTime << "," << 1000.0 * took;
-			for (int pass = 0; pass < GpuTimers::passCount; ++pass) benchmark.csv << "," << renderer->timers().lastMs((GpuTimers::Pass)pass);
-			benchmark.csv << "," << renderer->specular().layerMs() << "\n";
+			if (took > soak.slowest) soak.slowest = took;
+			if (took > 0.050) ++soak.slowFrames;
+			if (benchmark.file != NULL)
+			{
+				benchmark.frameMs.push_back(1000.0 * took);
+				benchmark.csv << frameNumber << "," << simulatedTime << "," << 1000.0 * took;
+				for (int pass = 0; pass < GpuTimers::passCount; ++pass) benchmark.csv << "," << renderer->timers().lastMs((GpuTimers::Pass)pass);
+				benchmark.csv << "," << renderer->specular().layerMs() << "\n";
+			}
 		}
 		++frameNumber;
 
