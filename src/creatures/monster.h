@@ -84,6 +84,11 @@ public:
 	// It has struck the player: the player is caught
 	bool caught() const { return caught_; }
 
+	// Its footfalls: how many times a foot has come down on the floor so far, and where the last one landed (metres from
+	// the origin), for the sound of its steps
+	int footfalls() const { return footfalls_; }
+	glm::vec3 lastFootfall() const { return lastFootfall_; }
+
 	glm::vec2 position() const { return position_; }
 	float yaw() const { return yaw_; }
 
@@ -121,6 +126,14 @@ private:
 	float unseenFor_ = 0.0f;                 // seconds since it last saw the player, while chasing
 	glm::vec2 lastSeen_ = glm::vec2(0.0f);   // where it last saw or heard the player
 	bool seesPlayer_ = false;
+
+	// Its feet: their joints; how high a foot is, in the model's space, when it counts as planted and as lifted (15% and
+	// 40% of the way up its lift in the walk clip); whether each is down now; and the footfalls so far
+	int feet_[2] = { -1, -1 };
+	float plantedBelow_ = 0.0f, liftedAbove_ = 0.0f;
+	bool footDown_[2] = { true, true };
+	int footfalls_ = 0;
+	glm::vec3 lastFootfall_ = glm::vec3(0.0f);
 
 	std::vector<glm::mat4> global_, skinning_;    // its pose this frame
 };

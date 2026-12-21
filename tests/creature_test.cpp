@@ -262,7 +262,8 @@ static void TestHearing(const SkinnedModel &model, const Maze &maze) {
 	}
 }
 
-// Alone, it wanders: it keeps moving through the maze, never into a wall or a pool, and never stuck for long
+// Alone, it wanders: it keeps moving through the maze, never into a wall or a pool, and never stuck for long. Its feet
+// come down about once for every metre or so it walks, each on the floor beside it (the footfalls its steps sound at).
 static void TestWander(const SkinnedModel &model, const Maze &maze) {
 	Monster monster(model);
 	monster.spawn(Maze::Middle(glm::ivec2(8, 8)), 0.0f, 9);
@@ -271,8 +272,16 @@ static void TestWander(const SkinnedModel &model, const Maze &maze) {
 	bool inWall = false, offFloor = false;
 	std::set<std::pair<int, int>> visited;
 	glm::vec2 last = monster.position();
+	int footfalls = monster.footfalls();
+	float highestFootfall = 0.0f, widestFootfall = 0.0f;    // metres above the floor, and from the middle of its body
 	for (int i = 1; i <= 180 * 60; ++i) {
 		monster.update(maze, player, Footsteps::Silent, dt);
+		if (monster.footfalls() != footfalls) {
+			footfalls = monster.footfalls();
+			const glm::vec3 foot = monster.lastFootfall();
+			highestFootfall = std::max(highestFootfall, foot.y);
+			widestFootfall = std::max(widestFootfall, glm::length(glm::vec2(foot.x, foot.z) - monster.position()));
+		}
 		const float step = glm::length(monster.position() - last);
 		distance += step;
 		window += step;
@@ -291,8 +300,11 @@ static void TestWander(const SkinnedModel &model, const Maze &maze) {
 	CHECK(worstWindow > 3.0f);
 	CHECK(visited.size() > 15);
 	CHECK(!inWall && !offFloor);
+	CHECK(footfalls > 0.5f * distance && footfalls < 2.0f * distance);
+	CHECK(highestFootfall < 0.25f && widestFootfall < 1.0f);
 	std::cout << "Wander: " << distance << " m in 3 minutes, through " << visited.size() << " cells; at least " << worstWindow
-	          << " m in every 20 s" << std::endl;
+	          << " m in every 20 s; " << footfalls << " footfalls, " << footfalls / distance << " a metre, at most "
+	          << highestFootfall << " m above the floor and " << widestFootfall << " m from its middle" << std::endl;
 }
 
 // The director: an omen after 45 s, its reach growing, then the monster out of the player's sight 6 to 12 steps' walk

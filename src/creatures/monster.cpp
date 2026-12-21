@@ -182,6 +182,28 @@ Monster::Monster(const SkinnedModel &model) : model_(model), animator_(model) {
 		// that breaking into a run does not whip the arms round
 		if (model.clip("Walk") != NULL) walkStride_ = MeasureStride(model, *model.clip("Walk"), feet);
 		if (model.clip("Run_Arms") != NULL) runStride_ = MeasureStride(model, *model.clip("Run_Arms"), feet);
+
+		// How high its feet go in the walk, to tell when one comes down: planted within 15% of the lift above the
+		// lowest point, as MeasureStride judges it, and lifted beyond 40%, so that a foot that trembles near either
+		// height does not count twice
+		const Clip *walk = model.clip("Walk");
+		if (walk != NULL) {
+			SkeletonPose pose = RestPose(model);
+			std::vector<glm::mat4> global;
+			float lowest = 1e9f, highest = -1e9f;
+			for (int i = 0; i <= 120; ++i) {
+				SampleClip(*walk, walk->duration * i / 120.0f, false, pose);
+				JointTransforms(model, pose, global);
+				for (int foot : feet) {
+					lowest = std::min(lowest, global[foot][3].y);
+					highest = std::max(highest, global[foot][3].y);
+				}
+			}
+			feet_[0] = feet[0];
+			feet_[1] = feet[1];
+			plantedBelow_ = lowest + 0.15f * (highest - lowest);
+			liftedAbove_ = lowest + 0.4f * (highest - lowest);
+		}
 	}
 
 	// Its height in the rest pose, to scale it to `height`
@@ -221,6 +243,7 @@ void Monster::spawn(glm::vec2 position, float yaw, uint64_t seed) {
 	thinkIn_ = 0.0f;
 	waitFor_ = 1.0f;
 	stateTime_ = unseenFor_ = 0.0f;
+	footDown_[0] = footDown_[1] = true;
 	animator_.reset();
 	animator_.play(model_.clip("Idle"), NULL, true, 0.0f);
 	animator_.matrices(global_, skinning_);
@@ -379,6 +402,19 @@ void Monster::update(const Maze &maze, glm::vec2 player, Footsteps footsteps, fl
 		move(maze, speed, dt);
 	}
 	animator_.matrices(global_, skinning_);
+
+	// A footfall: a foot that has been lifted comes down
+	for (int k = 0; k < 2; ++k) {
+		if (feet_[k] < 0) continue;
+		const float height = global_[feet_[k]][3].y;
+		if (footDown_[k] && height > liftedAbove_) {
+			footDown_[k] = false;
+		} else if (!footDown_[k] && height < plantedBelow_) {
+			footDown_[k] = true;
+			++footfalls_;
+			lastFootfall_ = glm::vec3(modelMatrix() * global_[feet_[k]][3]);
+		}
+	}
 }
 
 void Monster::bones(std::vector<glm::vec3> &lines) const {
