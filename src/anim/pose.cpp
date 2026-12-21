@@ -178,14 +178,15 @@ bool Animator::finished() const {
 
 float Animator::advance(float dt, float rate) {
 	// How far a clip's stride carries the body as it plays on from where it is
-	auto step = [&](Playing &p) {
+	auto step = [&](Playing &p, float r) {
 		if (p.clip == NULL) return 0.0f;
 		const float from = p.time;
-		p.time += dt * rate;
+		p.rate = r;
+		p.time += dt * r;
 		if (!p.loop) p.time = std::min(p.time, p.clip->duration);
 		return p.stride != NULL ? p.stride->between(from, p.time) : 0.0f;
 	};
-	const float movedBefore = step(before_), movedNow = step(now_);
+	const float movedBefore = step(before_, before_.rate), movedNow = step(now_, rate);
 	faded_ += dt;
 	const float w = fade_ > 0.0f ? std::min(faded_ / fade_, 1.0f) : 1.0f;
 	return glm::mix(movedBefore, movedNow, w);

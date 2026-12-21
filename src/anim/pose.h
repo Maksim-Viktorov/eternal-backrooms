@@ -76,8 +76,9 @@ public:
 	// changes nothing, unless it does not loop and has finished: then it starts again.
 	void play(const Clip *clip, const Stride *stride, bool loop, float fade);
 
-	// Move on by dt seconds, the clip running at `rate` times its own speed. Returns how far the body moved over the
-	// ground, in the model's units (during a fade, the two clips' strides blended as their poses are).
+	// Move on by dt seconds, the clip running at `rate` times its own speed, and one fading out at the rate it last
+	// had, so that a run fading into a walk keeps its pace. Returns how far the body moved over the ground, in the
+	// model's units (during a fade, the two clips' strides blended as their poses are).
 	float advance(float dt, float rate);
 
 	// The blended pose's skinning matrices, and its joints' transforms in the model's space
@@ -93,6 +94,7 @@ private:
 		const Stride *stride = NULL;
 		bool loop = true;
 		float time = 0.0f;
+		float rate = 1.0f;    // times the clip's own speed, as it last moved on
 	};
 
 	const SkinnedModel &model_;
