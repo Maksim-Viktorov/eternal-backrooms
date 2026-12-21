@@ -50,6 +50,7 @@
 //   N                   noclip: fly through walls, floors and ceilings
 //   T                   teleport 1,000,000 m east
 //   G                   a new maze (a new seed)
+//   H                   send the Hollow now (after its omen)
 //   M                   sound off / on
 //   6                   the next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom,
 //                       the shadow maps, the specular layer, the bounced light alone, the light probes as balls,
@@ -130,6 +131,7 @@ static const char *helpText =
 	"N: noclip (fly through walls)\n"
 	"T: teleport 1,000,000 m east\n"
 	"G: a new maze\n"
+	"H: send the Hollow now\n"
 	"M: sound off, on\n"
 	"1: ambient occlusion: off, SSAO, GTAO\n"
 	"2: bloom\n"
@@ -140,6 +142,9 @@ static const char *helpText =
 	"F1: this help\n"
 	"Tab: release the mouse\n"
 	"Esc: quit";
+
+// The H key was pressed: the main loop sends the Hollow
+static bool callHollowPressed = false;
 
 // What the renderer draws besides the maze: the flashlight (key F), ambient occlusion (key 1), bloom (key 2), and
 // which debug view (key 6)
@@ -618,6 +623,13 @@ int main(int argc, char **argv)
 			const float speed = glm::length(glm::vec2(player.velocity.x, player.velocity.z));
 			const Footsteps footsteps = player.noclip || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
 			const glm::vec2 standing(player.position.x, player.position.z);
+			if (callHollowPressed)
+			{
+				callHollowPressed = false;
+				const bool coming = director.phase() == Director::Phase::Quiet;
+				director.callNow();
+				Caption(coming ? "The Hollow is coming: first an omen, the lights failing where it will be" : "The Hollow is on its way or here already");
+			}
 			monster.update(maze, standing, footsteps, deltaTime);
 			director.update(maze, monster, standing, glm::vec2(camera.forward().x, camera.forward().z), deltaTime);
 			if (director.phase() != lastPhase)
@@ -917,6 +929,7 @@ static void key_callback(GLFWwindow *window, int key, int /*scancode*/, int acti
 		newSeedPressed = true;
 		Caption("A new maze, from a new seed");
 	}
+	if (key == GLFW_KEY_H) callHollowPressed = true;
 	if (key == GLFW_KEY_6)
 	{
 		renderSettings.view = (View)(((int)renderSettings.view + 1) % (int)View::count);

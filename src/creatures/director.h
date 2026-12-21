@@ -27,6 +27,12 @@ public:
 	// The player is somewhere else now (a teleport, a new maze): the monster goes, and the next one comes later
 	void startOver(Monster &monster);
 
+	// Send the monster now (key H), instead of when the wait is over: its omen starts at the next update. Nothing
+	// changes if it is on its way or here already.
+	void callNow() {
+		if (phase_ == Phase::Quiet) waitLeft_ = 0.0f;
+	}
+
 	// The origin has moved by whole chunks, `by` metres
 	void shift(glm::vec2 by);
 

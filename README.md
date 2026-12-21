@@ -35,6 +35,7 @@ The program finds its shaders and assets from the source folder, so it runs from
 | N | Noclip: fly through walls, floors and ceilings |
 | T | Teleport 1,000,000 m east |
 | G | A new maze, from a new random seed |
+| H | Send the Hollow now: first its omen, the lights failing where it will come |
 | M | Sound off / on |
 | 6 | The next debug view: albedo, normals, roughness, emission, depth, ambient occlusion, bloom, the shadow maps, the specular layer, the bounced light alone, the light probes as balls coloured by the light they hold, the map (the maze from above, each chunk coloured by its zone), the creatures' skeletons over the final picture, then the final picture again |
 | 0 | The stats: frames per second, GPU time per pass, the ray tracer, the chunk you are in, the Hollow, the sound |
