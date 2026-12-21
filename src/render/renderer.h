@@ -33,6 +33,7 @@ struct RenderSettings {
 	bool rayTracing = true;    // the specular layer (rt/specular.h)
 	bool gi = true;            // the bounced light from the light probes (rt/probes.h), else the light grid's stand-in
 	View view = View::Final;
+	float brightness = 1.0f;   // of the whole picture: 0 is black, for the cut to black when the player is caught
 };
 
 // A skinned mesh to draw this frame: one of those the renderer holds (Renderer::addSkinnedMesh), where it stands, and
@@ -47,6 +48,8 @@ struct SkinnedInstance {
 // What lives in the maze this frame, as the renderer draws it (src/creatures/)
 struct Life {
 	std::vector<SkinnedInstance> skinned;
+	glm::vec3 eaterPosition = glm::vec3(0.0f);    // the panels within eaterReach metres of here fail (render/light_grid.h)
+	float eaterReach = 0.0f;
 };
 
 // Draws the maze in passes (deferred shading):
@@ -178,7 +181,7 @@ private:
 	} toneMapProgram_;
 	struct {
 		GLuint id = 0;
-		GLint pixel, frame;
+		GLint pixel, frame, brightness;
 	} fxaaProgram_;
 	GLuint frame_ = 0;    // counts the frames drawn, for the grain
 	struct {

@@ -177,6 +177,7 @@ Renderer::Renderer(const SkinnedModel &monster)
 	fxaaProgram_.id = LoadProgram("fullscreen.vert", "fxaa.frag");
 	fxaaProgram_.pixel = glGetUniformLocation(fxaaProgram_.id, "pixel");
 	fxaaProgram_.frame = glGetUniformLocation(fxaaProgram_.id, "frame");
+	fxaaProgram_.brightness = glGetUniformLocation(fxaaProgram_.id, "brightness");
 	SetSamplers(fxaaProgram_.id, { "picture" });
 
 	mapProgram_.id = LoadProgram("map.vert", "map.frag");
@@ -405,7 +406,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	// The panels around the camera, as they shine now, with the shadow maps of the nearest ones
 	timers_.begin(GpuTimers::Shadows);
 	shadows_.updatePanels(world, camera.position);
-	lightGrid_.update(world, shadows_, camera.position, time);
+	lightGrid_.update(world, shadows_, camera.position, time, life.eaterPosition, life.eaterReach);
 	const glm::ivec2 gridCorner = lightGrid_.corner();
 
 	// The flashlight, and its shadow map, seen from the light looking where the camera looks
@@ -638,6 +639,7 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	glUseProgram(fxaaProgram_.id);
 	glUniform2f(fxaaProgram_.pixel, 1.0f / width, 1.0f / height);
 	glUniform1ui(fxaaProgram_.frame, frame_++);
+	glUniform1f(fxaaProgram_.brightness, settings.brightness);
 	BindTexture(0, GL_TEXTURE_2D, ldrColour_);
 	glDrawArrays(GL_TRIANGLES, 0, 3);
 	timers_.end();

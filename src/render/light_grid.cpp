@@ -7,6 +7,17 @@
 #include <algorithm>
 #include <cmath>
 
+// How much of its light a panel keeps, `distance` metres from where the panels fail out to `reach` metres: none within a
+// third of the reach, and beyond it a stutter, off at random 12 times a second for a share of the time that shrinks
+// towards the edge of the reach
+static float Uneaten(float distance, float reach, uint8_t pattern, float time) {
+	if (reach <= 0.0f || distance >= reach) return 1.0f;
+	const float dead = reach / 3.0f;
+	if (distance <= dead) return 0.0f;
+	const float on = (distance - dead) / (reach - dead);
+	return HashToUnit(Hash(pattern, (int64_t)(time * 12.0f), 0, Purpose::Lights)) < on ? 1.0f : 0.06f;
+}
+
 LightGrid::LightGrid() : texels_(size * size), rowSums_(size * size) {
 	// 16-bit floats are plenty for brightness; texelFetch reads single texels exactly, whatever the filter
 	glGenTextures(1, &texture_);
@@ -22,7 +33,7 @@ LightGrid::~LightGrid() {
 	glDeleteTextures(1, &texture_);
 }
 
-void LightGrid::update(const World &world, const Shadows &shadows, glm::vec3 centre, float time) {
+void LightGrid::update(const World &world, const Shadows &shadows, glm::vec3 centre, float time, glm::vec3 eaterPosition, float eaterReach) {
 	// The grid is centred on the cell that `centre` is in
 	glm::ivec2 centreCell((int)std::floor(centre.x / cellSize), (int)std::floor(centre.z / cellSize));
 	corner_ = centreCell - glm::ivec2(size / 2);
@@ -42,6 +53,10 @@ void LightGrid::update(const World &world, const Shadows &shadows, glm::vec3 cen
 					if (gx < 0 || gz < 0 || gx >= size || gz >= size) continue;
 					glm::vec4 &texel = texels_[gz * size + gx];
 					texel.r = PanelBrightness(layout->light[z][x], layout->flicker[z][x], time);
+					if (texel.r > 0.0f && eaterReach > 0.0f) {
+						const glm::vec2 panel = (glm::vec2(corner_ + glm::ivec2(gx, gz)) + glm::vec2(0.5f, 0.375f)) * cellSize;
+						texel.r *= Uneaten(glm::length(panel - glm::vec2(eaterPosition.x, eaterPosition.z)), eaterReach, layout->flicker[z][x], time);
+					}
 					if (texel.r > 0.0f) texel.g = 1.0f + shadows.panelSlot(world, corner_ + glm::ivec2(gx, gz));
 					texel.b = (layout->wallX[z][x] ? 1.0f : 0.0f) + (layout->wallZ[z][x] ? 2.0f : 0.0f);
 				}

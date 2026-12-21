@@ -13,6 +13,7 @@ out vec3 finalColour;
 uniform sampler2D picture;    // tone mapped, read with linear filtering
 uniform vec2 pixel;           // the size of one pixel, in UV
 uniform uint frame;           // counts the frames drawn, for the grain
+uniform float brightness;     // 1 normally, 0 for black
 
 const float reduceMin = 1.0 / 128.0;    // keeps the step along the edge finite where the neighbours are dark
 const float reduceMul = 1.0 / 8.0;
@@ -57,4 +58,7 @@ void main() {
 	uvec2 p = uvec2(gl_FragCoord.xy);
 	float noise = float(Pcg(p.x + Pcg(p.y + Pcg(frame)))) / 4294967296.0;    // 0..1
 	finalColour += (noise - 0.5) * grainStrength;
+
+	// Faded to black when the player is caught, and back when they wake
+	finalColour *= brightness;
 }

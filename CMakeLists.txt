@@ -35,6 +35,7 @@ add_executable(backrooms
 	src/anim/pose.cpp
 	src/app/camera.cpp
 	src/app/player.cpp
+	src/creatures/director.cpp
 	src/creatures/monster.cpp
 	src/render/ambient_occlusion.cpp
 	src/render/auto_exposure.cpp
@@ -174,6 +175,7 @@ add_executable(creature_test
 	tests/creature_test.cpp
 	src/anim/model.cpp
 	src/anim/pose.cpp
+	src/creatures/director.cpp
 	src/creatures/monster.cpp
 	src/world/chunk.cpp
 	src/world/chunk_mesh.cpp

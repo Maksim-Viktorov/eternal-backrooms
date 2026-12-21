@@ -1,8 +1,10 @@
 // Tests for the creatures (src/creatures/): finding the way through the maze (A*, the breadth-first reach and the line
-// of sight) against simple references, and the Hollow on mazes generated from seeds, without a window.
+// of sight) against simple references, and the Hollow and the encounter director on mazes generated from seeds,
+// without a window.
 // ctest runs this program: it prints every failed check and exits with 1 if any failed.
 
 #include <anim/model.h>
+#include <creatures/director.h>
 #include <creatures/monster.h>
 #include <world/chunk.h>
 #include <world/hash.h>
@@ -288,6 +290,59 @@ static void TestWander(const SkinnedModel &model, const Maze &maze) {
 	          << " m in every 20 s" << std::endl;
 }
 
+// The director: an omen after 45 s, its reach growing, then the monster out of the player's sight 6 to 12 steps' walk
+// away; and once the monster has caught the player, black, the player woken somewhere else once, and the picture back
+static void TestDirector(const SkinnedModel &model, const Maze &maze) {
+	Director director(13);
+	Monster monster(model);
+	const glm::vec2 player = Maze::Middle(glm::ivec2(8, 8)), forward(0.0f, -1.0f);
+	float t = 0.0f, omenAt = -1.0f, huntAt = -1.0f, reachBefore = -1.0f;
+	bool growing = true;
+	while (t < 60.0f && director.phase() != Director::Phase::Hunt) {
+		monster.update(maze, player, Footsteps::Silent, dt);
+		director.update(maze, monster, player, forward, dt);
+		t += dt;
+		if (omenAt < 0.0f && director.phase() == Director::Phase::Omen) omenAt = t;
+		if (director.phase() == Director::Phase::Omen) {
+			growing = growing && director.eaterReach() >= reachBefore;
+			reachBefore = director.eaterReach();
+		}
+	}
+	huntAt = t;
+	CHECK(std::fabs(omenAt - 45.0f) < 0.1f);
+	CHECK(std::fabs(huntAt - omenAt - 4.0f) < 0.1f);
+	CHECK(growing && director.eaterReach() > 7.0f);
+	CHECK(monster.present());
+	const int steps = Steps(maze, Maze::CellOf(player), Maze::CellOf(monster.position()));
+	CHECK(steps >= 6 && steps <= 12);
+	CHECK(!maze.lineOfSight(player, monster.position()));
+	std::cout << "Director: an omen at " << omenAt << " s, the Hollow at " << huntAt << " s, " << steps << " steps' walk from the player, out of sight" << std::endl;
+
+	// Caught: the monster right beside the player
+	director.spawnNow(monster, player + glm::vec2(0.8f, 0.0f), -1.5707963f);
+	int wakes = 0;
+	float caughtAt = -1.0f, darkest = 1.0f, wokeAt = -1.0f;
+	t = 0.0f;
+	while (t < 15.0f && !(caughtAt >= 0.0f && director.phase() == Director::Phase::Quiet)) {
+		monster.update(maze, player, Footsteps::Silent, dt);
+		director.update(maze, monster, player, forward, dt);
+		t += dt;
+		if (caughtAt < 0.0f && director.phase() == Director::Phase::Caught) caughtAt = t;
+		if (director.phase() == Director::Phase::Caught) darkest = std::min(darkest, director.brightness());
+		if (director.wakeNow()) {
+			++wakes;
+			wokeAt = t;
+		}
+	}
+	CHECK(caughtAt > 0.0f && caughtAt < 3.0f);
+	CHECK(!monster.present());
+	CHECK(darkest == 0.0f && director.brightness() == 1.0f);
+	CHECK(wakes == 1 && wokeAt > caughtAt);
+	CHECK(director.phase() == Director::Phase::Quiet && director.timeToNext() >= 59.0f && director.timeToNext() <= 120.0f);
+	std::cout << "Caught at " << caughtAt << " s; woken elsewhere at " << wokeAt << " s; the picture back by " << t
+	          << " s; the next omen in " << director.timeToNext() << " s" << std::endl;
+}
+
 int main() {
 	SkinnedModel model;
 	std::string error;
@@ -305,6 +360,7 @@ int main() {
 	TestChase(model, chunks, maze, 0.5f);
 	TestHearing(model, maze);
 	TestWander(model, maze);
+	TestDirector(model, maze);
 
 	if (failures > 0) {
 		std::cerr << failures << " check(s) failed" << std::endl;

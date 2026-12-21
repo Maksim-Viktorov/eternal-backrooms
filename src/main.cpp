@@ -10,6 +10,7 @@
 #include <anim/model.h>
 #include <app/camera.h>
 #include <app/player.h>
+#include <creatures/director.h>
 #include <creatures/monster.h>
 #include <world/hash.h>
 #include <world/world.h>
@@ -374,9 +375,12 @@ int main(int argc, char **argv)
 	// The renderer: shaders, materials and render targets
 	std::unique_ptr<Renderer> renderer(new Renderer(monsterModel));
 
-	// The Hollow
+	// The Hollow, and the director that sends it
 	Monster monster(monsterModel);
+	Director director(seed);
 	Monster::State lastState = Monster::State::Absent;
+	Director::Phase lastPhase = Director::Phase::Quiet;
+	std::mt19937_64 wakeRandom(seed);    // where the player wakes after being caught
 
 	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
 	std::unique_ptr<World> world(new World(seed));
@@ -384,7 +388,7 @@ int main(int argc, char **argv)
 	player.position = glm::vec3(pose->x, eyeHeight, pose->z);
 	camera.yaw = glm::radians(pose->yawDegrees);
 	camera.pitch = glm::radians(pose->pitchDegrees);
-	if (pose->monster && monsterLoaded) monster.spawn(glm::vec2(pose->monsterX, pose->monsterZ), glm::radians(pose->monsterYawDegrees), seed);
+	if (pose->monster && monsterLoaded) director.spawnNow(monster, glm::vec2(pose->monsterX, pose->monsterZ), glm::radians(pose->monsterYawDegrees));
 	std::vector<Rect> nearbyWalls;
 
 	// Where the scene is drawn: normally the window (frame buffer 0).
@@ -461,7 +465,7 @@ int main(int argc, char **argv)
 			world->setOrigin(to);
 			glm::vec3 before = player.position;
 			MoveToCellMiddle(player, world->seed(), to);
-			monster.despawn();
+			director.startOver(monster);
 			std::cout << "Teleported 1,000,000 m east, to chunk (" << to.x << ", " << to.z << "). In its chunk, the player moved from ("
 			          << before.x << ", " << before.z << ") m to the middle of the cell, (" << player.position.x << ", " << player.position.z << ") m" << std::endl;
 		}
@@ -472,7 +476,7 @@ int main(int argc, char **argv)
 			uint64_t newSeed = ((uint64_t)random() << 32) | random();
 			world->setSeed(newSeed);
 			MoveToCellMiddle(player, newSeed, world->origin());
-			monster.despawn();
+			director.startOver(monster);
 			std::cout << "A new maze, from seed " << newSeed << std::endl;
 		}
 
@@ -487,6 +491,7 @@ int main(int argc, char **argv)
 			const glm::vec2 shift = glm::vec2((float)chunksX, (float)chunksZ) * chunkSize;
 			player.position -= glm::vec3(shift.x, 0.0f, shift.y);
 			monster.shift(shift);
+			director.shift(shift);
 			++flight.bordersCrossed;
 		}
 
@@ -525,22 +530,47 @@ int main(int argc, char **argv)
 		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
 		player.update(input, camera, deltaTime, nearbyWalls);
 
-		// The Hollow hears the player's footsteps (none in noclip, which flies)
-		if (monster.present())
+		// The Hollow hears the player's footsteps (none in noclip, which flies), and the director sends it and takes it away
+		if (monsterLoaded)
 		{
 			const float speed = glm::length(glm::vec2(player.velocity.x, player.velocity.z));
 			const Footsteps footsteps = player.noclip || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
-			monster.update(maze, glm::vec2(player.position.x, player.position.z), footsteps, deltaTime);
+			const glm::vec2 standing(player.position.x, player.position.z);
+			monster.update(maze, standing, footsteps, deltaTime);
+			director.update(maze, monster, standing, glm::vec2(camera.forward().x, camera.forward().z), deltaTime);
+			if (director.phase() != lastPhase)
+			{
+				const char *phases[] = { "quiet", "an omen: the lights fail somewhere near", "the Hollow is here", "caught" };
+				std::cout << "Director: " << phases[(int)director.phase()] << std::endl;
+				lastPhase = director.phase();
+			}
+			if (monster.state() != lastState)
+			{
+				if (monster.present()) std::cout << "The Hollow is " << Monster::StateName(monster.state()) << std::endl;
+				lastState = monster.state();
+			}
 		}
-		if (monster.state() != lastState)
+
+		// Caught: in the black, the player wakes somewhere else in the maze, 100 to 1,000 chunks away in any direction
+		if (director.wakeNow())
 		{
-			if (monster.present()) std::cout << "The Hollow is " << Monster::StateName(monster.state()) << std::endl;
-			lastState = monster.state();
+			std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+			const float angle = 6.2831853f * unit(wakeRandom), chunks = 100.0f + 900.0f * unit(wakeRandom);
+			ChunkCoord to = world->origin();
+			to.x += (int64_t)std::lround(chunks * std::cos(angle));
+			to.z += (int64_t)std::lround(chunks * std::sin(angle));
+			world->setOrigin(to);
+			MoveToCellMiddle(player, world->seed(), to);
+			camera.yaw = 6.2831853f * unit(wakeRandom);
+			std::cout << "Caught by the Hollow. You wake " << (int)(chunks * chunkSize) << " m away, in chunk (" << to.x << ", " << to.z << ")" << std::endl;
 		}
 
 		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
 		Life life;
 		if (monster.present()) life.skinned.push_back(SkinnedInstance{ Renderer::monsterMesh, monster.modelMatrix(), monster.skinning(), Creature });
+		life.eaterPosition = director.eaterPosition();
+		life.eaterReach = director.eaterReach();
+		renderSettings.brightness = director.brightness();
 		if (renderSettings.view == View::Map) renderer->renderMap(*world, camera, sceneFBO, width, height);
 		else renderer->render(*world, camera, simulatedTime, renderSettings, life, sceneFBO, width, height);
 
