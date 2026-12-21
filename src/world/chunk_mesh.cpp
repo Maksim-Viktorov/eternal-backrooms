@@ -13,6 +13,7 @@ const float materialRepeat[materialCount] = {
 	2.5f,
 	2.5f,
 	2.5f,
+	1.0f,     // Creature: its texture is an atlas of flat colours, spread over the monster's model
 };
 
 ZoneLook LookOf(Zone zone) {

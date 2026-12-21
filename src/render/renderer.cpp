@@ -5,10 +5,12 @@
 #include <world/props.h>
 #include <world/world.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <stb/stb_image.h>    // its implementation is in render/texture.cpp
 
 #include <iostream>
 #include <string>
@@ -49,12 +51,50 @@ static void SetWorldVertexLayout() {
 	glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(WorldVertex, material));
 }
 
+// sRGB, as stored in an image, to linear colour, and back
+static float FromSrgb(float s) {
+	return s <= 0.04045f ? s / 12.92f : std::pow((s + 0.055f) / 1.055f, 2.4f);
+}
+static float ToSrgb(float c) {
+	return c <= 0.0031308f ? 12.92f * c : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+}
+
+// The monster's skin: its model's texture, an atlas of flat colours, decoded and scaled to size x size by repeating
+// texels (so the colours stay flat), times the model's base colour, and drained to a charcoal grey: a quarter of its
+// saturation at a third of its brightness, so the Hollow reads as a shadow with a shape
+static Image CreatureSkin(const SkinnedModel &model, int size) {
+	Image image = MakeSolid(size, glm::vec3(1.0f));
+	int width = 0, height = 0, channels = 0;
+	uint8_t *data = model.image.empty() ? NULL
+		: stbi_load_from_memory(model.image.data(), (int)model.image.size(), &width, &height, &channels, 4);
+	if (data != NULL) {
+		for (int y = 0; y < size; ++y) {
+			for (int x = 0; x < size; ++x) {
+				const uint8_t *from = &data[((size_t)(y * height / size) * width + (x * width / size)) * 4];
+				std::copy(from, from + 4, &image.pixels[((size_t)y * size + x) * 4]);
+			}
+		}
+		stbi_image_free(data);
+	} else {
+		std::cerr << "Warning: the monster's model has no texture that can be read, so it is drawn in one colour" << std::endl;
+	}
+	for (size_t i = 0; i < image.pixels.size(); i += 4) {
+		uint8_t *p = &image.pixels[i];
+		glm::vec3 c = glm::vec3(FromSrgb(p[0] / 255.0f), FromSrgb(p[1] / 255.0f), FromSrgb(p[2] / 255.0f)) * glm::vec3(model.baseColour);
+		const float luminance = glm::dot(c, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+		c = glm::mix(glm::vec3(luminance), c, 0.25f) * 0.35f;
+		for (int k = 0; k < 3; ++k) p[k] = (uint8_t)std::lround(ToSrgb(glm::clamp(c[k], 0.0f, 1.0f)) * 255.0f);
+	}
+	return image;
+}
+
 const char *ViewName(View view) {
 	static const char *names[(int)View::count] = { "final", "albedo", "normals", "roughness", "emission", "depth", "ao", "bloom", "shadows", "specular", "gi", "probes", "map" };
 	return names[(int)view];
 }
 
-Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, cpuMaterials_), probes_(rayPool_, cpuMaterials_) {
+Renderer::Renderer(const SkinnedModel &monster)
+	: rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, cpuMaterials_), probes_(rayPool_, cpuMaterials_) {
 	// The materials, one texture array layer each, in the order of the Material list (world/chunk_mesh.h)
 	const int textureSize = 1024;
 	std::vector<Image> layers(materialCount);
@@ -69,6 +109,7 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	layers[Water] = MakeSolid(textureSize, glm::vec3(0.55f, 0.70f, 0.72f));
 	layers[Glass] = MakeSolid(textureSize, glm::vec3(0.80f, 0.93f, 0.92f));
 	layers[Stem] = MakeSolid(textureSize, glm::vec3(0.22f, 0.42f, 0.16f));
+	layers[Creature] = CreatureSkin(monster, textureSize);
 	materials_ = CreateTextureArray(layers);
 	cpuMaterials_.build(layers);    // the same layers, for the ray tracer (rt/shade.h)
 
@@ -78,6 +119,18 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	gBufferProgram_.gridCorner = glGetUniformLocation(gBufferProgram_.id, "gridCorner");
 	gBufferProgram_.panelLight = glGetUniformLocation(gBufferProgram_.id, "panelLight");
 	SetSamplers(gBufferProgram_.id, { "materials", "lightGrid" });
+
+	// The skinned meshes, into the G-buffer through its own fragment shader, and into the flashlight's shadow map
+	for (SkinnedProgram *program : { &skinnedProgram_, &skinnedShadowProgram_ }) {
+		program->id = program == &skinnedProgram_ ? LoadProgram("skinned.vert", "gbuffer.frag") : LoadProgram("skinned.vert", "shadow.frag");
+		program->viewProjection = glGetUniformLocation(program->id, "viewProjection");
+		program->model = glGetUniformLocation(program->id, "model");
+		program->joints = glGetUniformLocation(program->id, "joints");
+		program->meshMaterial = glGetUniformLocation(program->id, "meshMaterial");
+		program->gridCorner = glGetUniformLocation(program->id, "gridCorner");
+		program->panelLight = glGetUniformLocation(program->id, "panelLight");
+	}
+	SetSamplers(skinnedProgram_.id, { "materials", "lightGrid" });
 
 	specularBlendProgram_.id = LoadProgram("fullscreen.vert", "specular_blend.frag");
 	specularBlendProgram_.inverseViewProjection = glGetUniformLocation(specularBlendProgram_.id, "inverseViewProjection");
@@ -214,6 +267,49 @@ Renderer::Renderer() : rayPool_(JobPool::DefaultThreads()), specular_(rayPool_, 
 	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ProbeField::atlasWidth, ProbeField::atlasHeight, GL_RGBA, GL_FLOAT, probes_.atlas());
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+	addSkinnedMesh(monster.vertices, monster.indices);    // monsterMesh
+}
+
+int Renderer::addSkinnedMesh(const std::vector<SkinnedVertex> &vertices, const std::vector<uint32_t> &indices) {
+	SkinnedMesh mesh;
+	glGenVertexArrays(1, &mesh.vertexArray);
+	glBindVertexArray(mesh.vertexArray);
+	glGenBuffers(2, mesh.buffers);
+	glBindBuffer(GL_ARRAY_BUFFER, mesh.buffers[0]);
+	glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(SkinnedVertex), vertices.data(), GL_STATIC_DRAW);
+	const GLsizei stride = sizeof(SkinnedVertex);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(SkinnedVertex, position));
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(SkinnedVertex, normal));
+	glEnableVertexAttribArray(2);
+	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(SkinnedVertex, uv));
+	glEnableVertexAttribArray(3);
+	glVertexAttribIPointer(3, 4, GL_UNSIGNED_BYTE, stride, (void *)offsetof(SkinnedVertex, joints));    // as integers
+	glEnableVertexAttribArray(4);
+	glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, stride, (void *)offsetof(SkinnedVertex, weights));
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.buffers[1]);
+	glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint32_t), indices.data(), GL_STATIC_DRAW);
+	glBindVertexArray(0);
+	mesh.indexCount = (GLsizei)indices.size();
+	skinnedMeshes_.push_back(mesh);
+	return (int)skinnedMeshes_.size() - 1;
+}
+
+void Renderer::drawSkinned(const std::vector<SkinnedInstance> &skinned, const SkinnedProgram &program, const glm::mat4 &viewProjection) {
+	glUseProgram(program.id);
+	glUniformMatrix4fv(program.viewProjection, 1, GL_FALSE, &viewProjection[0][0]);
+	for (const SkinnedInstance &instance : skinned) {
+		if (instance.skinning.empty()) continue;
+		const SkinnedMesh &mesh = skinnedMeshes_[instance.mesh];
+		glUniformMatrix4fv(program.model, 1, GL_FALSE, &instance.model[0][0]);
+		glUniformMatrix4fv(program.joints, (GLsizei)std::min<size_t>(instance.skinning.size(), 64), GL_FALSE, &instance.skinning[0][0][0]);
+		glUniform1f(program.meshMaterial, (float)instance.material);
+		glBindVertexArray(mesh.vertexArray);
+		glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, (void *)0);
+	}
+	glBindVertexArray(0);
 }
 
 Renderer::~Renderer() {
@@ -225,10 +321,16 @@ Renderer::~Renderer() {
 	glDeleteBuffers(1, &waterBuffer_);
 	glDeleteVertexArrays(1, &ballVertexArray_);
 	glDeleteBuffers(2, ballBuffers_);
+	for (SkinnedMesh &mesh : skinnedMeshes_) {
+		glDeleteVertexArrays(1, &mesh.vertexArray);
+		glDeleteBuffers(2, mesh.buffers);
+	}
 	glDeleteSamplers(1, &rawDepthSampler_);
 	glDeleteTextures(1, &materials_);
 	glDeleteTextures(1, &probeAtlas_);
 	glDeleteProgram(gBufferProgram_.id);
+	glDeleteProgram(skinnedProgram_.id);
+	glDeleteProgram(skinnedShadowProgram_.id);
 	glDeleteProgram(lightingProgram_.id);
 	glDeleteProgram(specularBlendProgram_.id);
 	glDeleteProgram(transparentProgram_.id);
@@ -293,8 +395,9 @@ void Renderer::resize(int width, int height) {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void Renderer::render(const World &world, const Camera &camera, float time, const RenderSettings &settings,
+void Renderer::render(const World &world, const Camera &camera, float time, const RenderSettings &settings, const Life &life,
 	GLuint target, int width, int height) {
+	const std::vector<SkinnedInstance> &skinned = life.skinned;
 	if (width != width_ || height != height_) resize(width, height);
 	const glm::mat4 projection = camera.projectionMatrix((float)width / height);
 	const glm::mat4 viewProjection = projection * camera.viewMatrix();
@@ -311,7 +414,9 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	const glm::mat4 flashlightViewProjection =
 		glm::perspective(glm::radians(2.0f * flashlightConeDegrees + 4.0f), 1.0f, flashlightNear, flashlightFar)
 		* glm::lookAt(flashlightPosition, flashlightPosition + forward, glm::cross(right, forward));
-	if (settings.flashlight) shadows_.drawFlashlight(world, flashlightViewProjection);
+	if (settings.flashlight) {
+		shadows_.drawFlashlight(world, flashlightViewProjection, [&] { drawSkinned(skinned, skinnedShadowProgram_, flashlightViewProjection); });
+	}
 	timers_.end();
 
 	// The ray tracer's snapshot of the maze around the camera: the light grid's cells, and the lights and the camera
@@ -373,6 +478,13 @@ void Renderer::render(const World &world, const Camera &camera, float time, cons
 	for (const SceneProp &prop : scene.props) {
 		glUniform3fv(gBufferProgram_.chunkOffset, 1, &prop.position[0]);
 		glDrawElements(GL_TRIANGLES, lilyStemIndices_, GL_UNSIGNED_INT, (void *)0);
+	}
+	// The creatures
+	if (!skinned.empty()) {
+		glUseProgram(skinnedProgram_.id);
+		glUniform2iv(skinnedProgram_.gridCorner, 1, &gridCorner[0]);
+		glUniform3fv(skinnedProgram_.panelLight, 1, &panelLight[0]);
+		drawSkinned(skinned, skinnedProgram_, viewProjection);
 	}
 	glDisable(GL_FRAMEBUFFER_SRGB);
 	timers_.end();

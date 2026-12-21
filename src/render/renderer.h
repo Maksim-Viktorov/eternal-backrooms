@@ -1,5 +1,6 @@
 #pragma once
 
+#include <anim/model.h>
 #include <app/camera.h>
 #include <render/ambient_occlusion.h>
 #include <render/auto_exposure.h>
@@ -34,8 +35,22 @@ struct RenderSettings {
 	View view = View::Final;
 };
 
+// A skinned mesh to draw this frame: one of those the renderer holds (Renderer::addSkinnedMesh), where it stands, and
+// the skinning matrices of its pose (src/anim/pose.h)
+struct SkinnedInstance {
+	int mesh;
+	glm::mat4 model;                    // from the mesh's own space to the world's, measured from the floating origin
+	std::vector<glm::mat4> skinning;    // at most 64
+	int material;                       // in the Material list of world/chunk_mesh.h
+};
+
+// What lives in the maze this frame, as the renderer draws it (src/creatures/)
+struct Life {
+	std::vector<SkinnedInstance> skinned;
+};
+
 // Draws the maze in passes (deferred shading):
-//   1. G-buffer: every visible chunk is drawn once, and each pixel records what its surface is:
+//   1. G-buffer: every visible chunk is drawn once, and the creatures, and each pixel records what its surface is:
 //      albedo, normal, roughness, the light it gives off, and depth
 //   2. ambient occlusion, at half resolution, from the G-buffer's depth and normals
 //   3. lighting: one full-screen pass lights every pixel from those records, in HDR (16-bit floats),
@@ -51,14 +66,20 @@ struct RenderSettings {
 // The map view is drawn in a single pass instead, straight into the target.
 class Renderer {
 public:
-	Renderer();     // needs an OpenGL context: loads the shaders and the materials
+	// Needs an OpenGL context: loads the shaders and the materials, the monster's skin among them, and holds the
+	// monster's mesh as skinned mesh 0
+	explicit Renderer(const SkinnedModel &monster);
 	~Renderer();
 	Renderer(const Renderer &) = delete;
 	Renderer &operator=(const Renderer &) = delete;
 
-	// Draw a frame into the frame buffer `target` (0 for the window), width x height pixels.
+	// Hold a skinned mesh, to draw as SkinnedInstance::mesh; returns its number
+	int addSkinnedMesh(const std::vector<SkinnedVertex> &vertices, const std::vector<uint32_t> &indices);
+	static const int monsterMesh = 0;
+
+	// Draw a frame into the frame buffer `target` (0 for the window), width x height pixels, with what lives in the maze.
 	// time is in seconds of game time, for the flickering panels.
-	void render(const World &world, const Camera &camera, float time, const RenderSettings &settings,
+	void render(const World &world, const Camera &camera, float time, const RenderSettings &settings, const Life &life,
 		GLuint target, int width, int height);
 
 	// The map view: the maze from above, each chunk coloured by its zone, and the player as a red dot
@@ -76,8 +97,19 @@ public:
 	void readHdr(std::vector<glm::vec3> &pixels) const;
 
 private:
+	struct SkinnedMesh {
+		GLuint vertexArray = 0, buffers[2] = {};
+		GLsizei indexCount = 0;
+	};
+	struct SkinnedProgram {
+		GLuint id = 0;
+		GLint viewProjection, model, joints, meshMaterial, gridCorner, panelLight;
+	};
+
 	void resize(int width, int height);    // (re)creates the render targets
 	void freeTargets();
+	// Draw the skinned meshes with a program made from shaders/skinned.vert
+	void drawSkinned(const std::vector<SkinnedInstance> &skinned, const SkinnedProgram &program, const glm::mat4 &viewProjection);
 
 	int width_ = 0, height_ = 0;
 	GLuint materials_ = 0;                  // texture array, one layer per material
@@ -114,11 +146,14 @@ private:
 	// The ball that shows a light probe in the probes view
 	GLuint ballVertexArray_ = 0, ballBuffers_[2] = {};
 	GLsizei ballIndices_ = 0;
+	std::vector<SkinnedMesh> skinnedMeshes_;
 
 	struct {
 		GLuint id = 0;
 		GLint viewProjection, chunkOffset, gridCorner, panelLight;
 	} gBufferProgram_;
+	SkinnedProgram skinnedProgram_;          // into the G-buffer
+	SkinnedProgram skinnedShadowProgram_;    // into the flashlight's shadow map
 	struct {
 		GLuint id = 0;
 		GLint inverseViewProjection, cameraPosition, gridCorner, panelLight, bounceLight;

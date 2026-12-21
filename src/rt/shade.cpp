@@ -19,7 +19,7 @@ const float lightRange = 7.0f;
 const float F0 = 0.04f;
 const float flashlightInner = 0.94f, flashlightOuter = 0.90f, flashlightRange = 30.0f;
 const float hazeDistance = 45.0f;
-const float roughness[materialCount] = { 0.7f, 0.95f, 0.9f, 0.4f, 0.8f, 0.25f, 0.12f, 0.95f, 0.05f, 0.05f, 0.6f };
+const float roughness[materialCount] = { 0.7f, 0.95f, 0.9f, 0.4f, 0.8f, 0.25f, 0.12f, 0.95f, 0.05f, 0.05f, 0.6f, 0.55f };
 
 uint8_t ToSrgb(float c) {
 	c = std::min(std::max(c, 0.0f), 1.0f);

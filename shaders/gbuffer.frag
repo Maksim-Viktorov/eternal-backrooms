@@ -22,8 +22,8 @@ const float carpetRepeat = 2.5;      // metres of floor that the carpet's textur
 
 // How rough each material is (0 a mirror, 1 fully matt), in the order of the Material list in world/chunk_mesh.h:
 // wallpaper, carpet, ceiling tiles, panel diffuser, concrete, pool tiles, mirror, wet carpet (the carpet's),
-// water, glass, stem
-const float roughness[11] = float[11](0.7, 0.95, 0.9, 0.4, 0.8, 0.25, 0.12, 0.95, 0.05, 0.05, 0.6);
+// water, glass, stem, creature
+const float roughness[12] = float[12](0.7, 0.95, 0.9, 0.4, 0.8, 0.25, 0.12, 0.95, 0.05, 0.05, 0.6, 0.55);
 
 // Octahedral normal encoding (Cigolle et al. 2014): the unit sphere folded onto a square, two numbers per normal
 vec2 SignNotZero(vec2 v) {

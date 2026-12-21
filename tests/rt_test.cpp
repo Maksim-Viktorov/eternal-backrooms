@@ -205,7 +205,8 @@ static void BuildBlock(uint64_t seed, ChunkCoord origin, Block &b) {
 }
 
 static const char *const materialNames[materialCount] = {
-	"wallpaper", "carpet", "ceiling tiles", "panel", "concrete", "pool tiles", "mirror", "wet carpet", "water", "glass", "stem"
+	"wallpaper", "carpet", "ceiling tiles", "panel", "concrete", "pool tiles", "mirror", "wet carpet", "water", "glass", "stem",
+	"creature"
 };
 
 // The ray tracer's walk over the grid of cells meets the same surfaces as the GPU's meshes, at the same distance,
@@ -380,7 +381,7 @@ static void TestTraceMatchesMeshes() {
 	for (int m = 0; m < materialCount; ++m) std::cout << " " << materialNames[m] << " " << perMaterial[m] << (m + 1 < materialCount ? "," : "\n");
 	CHECK(wrong == 0);
 	CHECK(wrongShadows == 0);
-	for (int m = 0; m < materialCount; ++m) CHECK(perMaterial[m] > 0);
+	for (int m = 0; m < materialCount; ++m) CHECK(perMaterial[m] > 0 || m == Creature);    // creatures are not part of the maze
 }
 
 int main() {

@@ -81,7 +81,7 @@ Shadows::~Shadows() {
 	glDeleteProgram(program_);
 }
 
-void Shadows::drawFlashlight(const World &world, const glm::mat4 &lightViewProjection) {
+void Shadows::drawFlashlight(const World &world, const glm::mat4 &lightViewProjection, const std::function<void()> &drawMore) {
 	glBindFramebuffer(GL_FRAMEBUFFER, flashlightBuffer_);
 	glViewport(0, 0, flashlightSize, flashlightSize);
 	glEnable(GL_DEPTH_TEST);
@@ -94,6 +94,7 @@ void Shadows::drawFlashlight(const World &world, const glm::mat4 &lightViewProje
 	glUseProgram(program_);
 	glUniformMatrix4fv(lightViewProjectionLocation_, 1, GL_FALSE, &lightViewProjection[0][0]);
 	world.draw(lightViewProjection, chunkOffsetLocation_, -1, -1);
+	drawMore();
 	glCullFace(GL_BACK);
 }
 

@@ -7,6 +7,7 @@
 #include <stb/stb_image_write.h>
 
 #include <render/renderer.h>
+#include <anim/model.h>
 #include <app/camera.h>
 #include <app/player.h>
 #include <world/hash.h>
@@ -359,8 +360,14 @@ int main(int argc, char **argv)
 		return -1;
 	}
 
+	// The monster's model. Without it the maze is still there, but nothing hunts in it.
+	SkinnedModel monsterModel;
+	std::string modelError;
+	const bool monsterLoaded = LoadSkinnedModel(PROJECT_DIR "/assets/models/monster.glb", monsterModel, modelError);
+	if (!monsterLoaded) std::cerr << "Warning: could not load the monster's model, assets/models/monster.glb: " << modelError << std::endl;
+
 	// The renderer: shaders, materials and render targets
-	std::unique_ptr<Renderer> renderer(new Renderer());
+	std::unique_ptr<Renderer> renderer(new Renderer(monsterModel));
 
 	// The maze, and the player at the chosen viewpoint, measured from the corner of the spawn chunk
 	std::unique_ptr<World> world(new World(seed));
@@ -503,9 +510,10 @@ int main(int argc, char **argv)
 		world->wallsNear(glm::vec2(player.position.x, player.position.z), 3.0f, nearbyWalls);
 		player.update(input, camera, deltaTime, nearbyWalls);
 
-		// Draw the maze, into the window (or the hidden window's FBO)
+		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
+		Life life;
 		if (renderSettings.view == View::Map) renderer->renderMap(*world, camera, sceneFBO, width, height);
-		else renderer->render(*world, camera, simulatedTime, renderSettings, sceneFBO, width, height);
+		else renderer->render(*world, camera, simulatedTime, renderSettings, life, sceneFBO, width, height);
 
 		// Screenshot: after the last frame, save the picture and quit
 		if (screenshotFile && ++framesDrawn == screenshotFrames)

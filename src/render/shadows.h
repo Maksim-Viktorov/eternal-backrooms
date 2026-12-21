@@ -5,6 +5,7 @@
 #include <glad/gl.h>
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <map>
 #include <utility>
 
@@ -30,8 +31,9 @@ public:
 	Shadows(const Shadows &) = delete;
 	Shadows &operator=(const Shadows &) = delete;
 
-	// Draw the flashlight's shadow map, seen through lightViewProjection
-	void drawFlashlight(const World &world, const glm::mat4 &lightViewProjection);
+	// Draw the flashlight's shadow map, seen through lightViewProjection: the maze, then what drawMore draws, with the
+	// map bound and set up the same way (the things that move, which the renderer draws)
+	void drawFlashlight(const World &world, const glm::mat4 &lightViewProjection, const std::function<void()> &drawMore);
 
 	// A depth texture set up for hardware depth comparison (sampler2DShadow)
 	GLuint flashlightMap() const { return flashlightDepth_; }
