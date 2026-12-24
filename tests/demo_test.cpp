@@ -1,10 +1,14 @@
-// Tests for the flythrough (--demo): the showcase level (src/world/showcase.cpp, assets/demo/showcase.txt) and the maze
-// round it. ctest runs this program: it prints every failed check and exits with 1 if any failed.
+// Tests for the flythrough (--demo): the showcase level (src/world/showcase.cpp, assets/demo/showcase.txt), the maze
+// round it, and the flight through it (src/app/flythrough.cpp, assets/demo/flythrough.txt). ctest runs this program: it
+// prints every failed check and exits with 1 if any failed.
 
+#include <app/flythrough.h>
+#include <creatures/monster.h>
 #include <world/chunk.h>
 #include <world/props.h>
 #include <world/showcase.h>
 
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <iostream>
@@ -166,6 +170,63 @@ static void TestOffMeansOff(const Showcase &level) {
 	UseShowcase(&level);
 }
 
+// The flight reads without an error; its camera keeps 0.2 m from every wall, post, pillar and prop, inside the level and
+// under the ceiling, at every frame at 60 frames a second, and turns smoothly: it looks at a point at least 0.3 m away,
+// and turns at most 150 degrees a second; and the Hollow enters clear of the walls
+static void TestFlight() {
+	Flythrough flight;
+	std::string error;
+	const bool loaded = flight.load(PROJECT_DIR "/assets/demo/flythrough.txt", error);
+	if (!loaded) std::cerr << error << std::endl;
+	CHECK(loaded);
+	if (!loaded) return;
+
+	// What is solid in the level, in metres from its corner: for the camera, all but the pools, which it flies over
+	std::vector<Rect> solid, forCamera;
+	for (int64_t z = 0; z < Showcase::chunks; ++z) {
+		for (int64_t x = 0; x < Showcase::chunks; ++x) {
+			ChunkLayout layout = GenerateChunk(seed, { x, z });
+			const glm::vec2 corner = glm::vec2((float)x, (float)z) * chunkSize;
+			for (const Rect &r : ChunkWalls(layout)) solid.push_back(Rect{ r.min + corner, r.max + corner });
+			layout.pools.clear();
+			for (const Rect &r : ChunkWalls(layout)) forCamera.push_back(Rect{ r.min + corner, r.max + corner });
+		}
+	}
+	auto distance = [](glm::vec2 p, const Rect &r) { return glm::length(glm::max(glm::max(r.min - p, p - r.max), glm::vec2(0.0f))); };
+
+	bool clear = true, smooth = true;
+	const int frames = (int)(flight.length() * 60.0f);
+	glm::vec3 lastDirection(0.0f);
+	for (int frame = 0; frame <= frames && clear && smooth; ++frame) {
+		const float time = frame / 60.0f;
+		const glm::vec3 eye = flight.eye(time), toLook = flight.look(time) - eye;
+		bool fine = eye.x > 0.2f && eye.z > 0.2f && eye.x < Showcase::chunks * chunkSize - 0.2f && eye.z < Showcase::chunks * chunkSize - 0.2f
+			&& eye.y > 0.1f && eye.y < ceilingHeight - 0.1f;
+		for (const Rect &r : forCamera) fine = fine && distance(glm::vec2(eye.x, eye.z), r) >= 0.2f;
+		if (!fine) {
+			std::cerr << "At " << time << " s the camera, at (" << eye.x << ", " << eye.y << ", " << eye.z << ") m, is too near something" << std::endl;
+			clear = false;
+		}
+		const glm::vec3 direction = glm::length(toLook) > 1e-6f ? glm::normalize(toLook) : glm::vec3(0.0f);
+		const float turned = frame == 0 ? 0.0f : std::acos(glm::clamp(glm::dot(direction, lastDirection), -1.0f, 1.0f));
+		if (glm::length(toLook) < 0.3f || glm::degrees(turned) * 60.0f > 150.0f) {
+			std::cerr << "At " << time << " s the camera, at (" << eye.x << ", " << eye.y << ", " << eye.z << ") m, looks " << glm::length(toLook)
+			          << " m ahead and turns " << glm::degrees(turned) * 60.0f << " degrees a second" << std::endl;
+			smooth = false;
+		}
+		lastDirection = direction;
+	}
+	CHECK(clear);
+	CHECK(smooth);
+
+	bool hollowClear = true;
+	for (const Flythrough::Action &action : flight.actions()) {
+		if (action.kind != Flythrough::Action::SendHollow) continue;
+		for (const Rect &r : solid) hollowClear = hollowClear && distance(action.at, r) > Monster::radius;
+	}
+	CHECK(hollowClear);
+}
+
 int main() {
 	static Showcase level;
 	TestLoads(level);
@@ -174,6 +235,7 @@ int main() {
 	TestSealed();
 	TestConnected();
 	TestPropsClear();
+	TestFlight();
 	TestOffMeansOff(level);
 	UseShowcase(NULL);
 	if (failures > 0) {

@@ -225,6 +225,7 @@ add_test(NAME audio COMMAND audio_test)
 # Tests for the flythrough (--demo): the showcase level, and the camera's way through it
 add_executable(demo_test
 	tests/demo_test.cpp
+	src/app/flythrough.cpp
 	src/world/chunk.cpp
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp

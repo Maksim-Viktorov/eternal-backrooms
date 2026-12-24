@@ -11,6 +11,7 @@
 #include <anim/model.h>
 #include <app/camera.h>
 #include <app/camera_path.h>
+#include <app/flythrough.h>
 #include <audio/audio.h>
 #include <audio/soundscape.h>
 #include <app/player.h>
@@ -19,6 +20,7 @@
 #include <creatures/moths.h>
 #include <creatures/plants.h>
 #include <world/hash.h>
+#include <world/showcase.h>
 #include <world/world.h>
 
 #include <algorithm>
@@ -105,6 +107,12 @@
 //   --mute                               start with the sound off
 //   --sound-file file.wav                with --screenshot or --flight-test: mix the sound of the frames drawn, in step
 //                                        with them, and save it as a WAV file
+//   --demo                               the flythrough: the camera flies through the showcase level on its own, as
+//                                        assets/demo/flythrough.txt says, changing the settings and captioning them
+//                                        (src/app/flythrough.h), and the program closes at its end
+//   --demo-shots folder                  the flythrough in a hidden window and 1/60 s steps, a picture of every second
+//                                        saved in the folder (000.png, 001.png and so on), text and all, and where the
+//                                        Hollow is printed every second
 
 static GLFWwindow *window;
 static int windowWidth = 1280;
@@ -227,6 +235,33 @@ static ResizeTest resizeTest;
 static const glm::ivec2 resizeTestSizes[] = { glm::ivec2(1280, 720), glm::ivec2(640, 360), glm::ivec2(1917, 1083), glm::ivec2(320, 200),
 	glm::ivec2(2560, 1440), glm::ivec2(64, 36), glm::ivec2(1, 1), glm::ivec2(1001, 333), glm::ivec2(1280, 720) };
 static const int resizeTestFrames = 20;    // drawn at each size
+
+// The flythrough (--demo): the camera flies through the showcase level on its own, as its script says
+struct Demo {
+	bool on = false;
+	const char *shotsFolder = NULL;    // --demo-shots: where the picture of every second goes
+	float time = 0.0f;                 // seconds into the flight
+	size_t nextAction = 0;             // the first of the script's actions still to come
+	bool hollowSent = false;           // until the script sends the Hollow, the director stays still
+	float lifeLeft = 0.0f;             // seconds of the Hollow's life not stepped yet, less than a step
+};
+static Demo demo;
+
+// The key that the flythrough's script presses: a digit, F or P
+static int DemoKey(const std::string &name)
+{
+	if (name == "F") return GLFW_KEY_F;
+	if (name == "P") return GLFW_KEY_P;
+	return GLFW_KEY_0 + (name[0] - '0');
+}
+
+// The debug view with a name, as --view takes it; View::count if there is none
+static View ViewNamed(const std::string &name)
+{
+	int view = 0;
+	while (view < (int)View::count && name != ViewName((View)view)) ++view;
+	return (View)view;
+}
 
 // The program's resident memory in megabytes, from /proc on Linux (0 elsewhere)
 static double ResidentMegabytes()
@@ -471,9 +506,15 @@ int main(int argc, char **argv)
 		else if (arg == "--stats") showStats = true;
 		else if (arg == "--mute") muted = true;
 		else if (arg == "--sound-file" && i + 1 < argc) soundFile = argv[++i];
+		else if (arg == "--demo") demo.on = true;
+		else if (arg == "--demo-shots" && i + 1 < argc)
+		{
+			demo.on = true;
+			demo.shotsFolder = argv[++i];
+		}
 		else
 		{
-			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--resize-test] [--benchmark file.csv] [--soak minutes] [--stats] [--mute] [--sound-file file.wav]" << std::endl;
+			std::cerr << "Usage: backrooms [--seed n] [--pose name] [--view name] [--flashlight] [--ao name] [--bloom on|off] [--gi on|off] [--rt on|off] [--screenshot file.png [--frames n]] [--rt-compare file.png [--frames n]] [--flight-test] [--resize-test] [--benchmark file.csv] [--soak minutes] [--stats] [--mute] [--sound-file file.wav] [--demo] [--demo-shots folder]" << std::endl;
 			return 1;
 		}
 	}
@@ -508,6 +549,30 @@ int main(int argc, char **argv)
 		renderSettings.rayTracing = false;
 	}
 
+	// The flythrough's level and script. The maze generator builds the level's chunks from the level from now on, so it
+	// is put in use before the world starts building chunks.
+	Showcase showcase;
+	Flythrough flythrough;
+	if (demo.on)
+	{
+		std::string error;
+		if (!showcase.load(PROJECT_DIR "/assets/demo/showcase.txt", error) || !flythrough.load(PROJECT_DIR "/assets/demo/flythrough.txt", error))
+		{
+			std::cerr << error << std::endl;
+			return 1;
+		}
+		for (const Flythrough::Action &action : flythrough.actions())
+		{
+			if (action.kind == Flythrough::Action::ShowView && ViewNamed(action.name) == View::count)
+			{
+				std::cerr << "The flythrough's script names a view that does not exist: " << action.name << std::endl;
+				return 1;
+			}
+		}
+		UseShowcase(&showcase);
+		std::cout << "Flythrough: " << flythrough.length() << " s through the showcase level (Esc stops it)" << std::endl;
+	}
+
 	// Initialise GLFW
 	if (!glfwInit())
 	{
@@ -521,7 +586,7 @@ int main(int argc, char **argv)
 	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
 	// A screenshot and the tests are drawn in a hidden window, so nothing appears on the screen
-	const bool hidden = screenshotFile != NULL || flight.on || resizeTest.on || benchmark.file != NULL || soak.minutes > 0.0f;
+	const bool hidden = screenshotFile != NULL || flight.on || resizeTest.on || benchmark.file != NULL || soak.minutes > 0.0f || demo.shotsFolder != NULL;
 	if (hidden) glfwWindowHint(GLFW_VISIBLE, GL_FALSE);
 
 	// Open a window and create its OpenGL context
@@ -777,8 +842,8 @@ int main(int argc, char **argv)
 		}
 
 		// Build, upload and free chunks around the player. A screenshot builds everything in sight at once, as the
-		// benchmark does in its first frame.
-		world->update(screenshotFile != NULL || (benchmark.file != NULL && frameNumber == 0));
+		// benchmark and the flythrough do in their first frame.
+		world->update(screenshotFile != NULL || ((benchmark.file != NULL || demo.on) && frameNumber == 0));
 
 		// The camera path: C starts one to a far cell, or stops the one playing; the benchmark walks its route once
 		// from the first frame; the soak test runs from one far cell to the next
@@ -841,7 +906,39 @@ int main(int argc, char **argv)
 			camera.yaw = glm::radians(90.0f) + 0.6f * std::sin(0.2f * simulatedTime);
 			camera.pitch = 0.0f;
 		}
-		if (onPath)
+		if (demo.on)
+		{
+			// The flythrough: what its script does by now, then the camera where its flight has it, the player with it.
+			// The script measures from the level's corner, the corner of chunk (0, 0), wherever the origin has moved.
+			const glm::vec3 level = world->offsetOf(ChunkCoord{ 0, 0 });
+			const std::vector<Flythrough::Action> &actions = flythrough.actions();
+			for (; demo.nextAction < actions.size() && actions[demo.nextAction].time <= demo.time; ++demo.nextAction)
+			{
+				const Flythrough::Action &action = actions[demo.nextAction];
+				if (action.kind == Flythrough::Action::PressKey) key_callback(window, DemoKey(action.name), 0, GLFW_PRESS, 0);
+				else if (action.kind == Flythrough::Action::ShowView) renderSettings.view = ViewNamed(action.name);
+				else if (action.kind == Flythrough::Action::SendHollow && monsterLoaded)
+				{
+					director.spawnNow(monster, action.at + glm::vec2(level.x, level.z), action.yaw);
+					demo.hollowSent = true;
+				}
+				else if (action.kind == Flythrough::Action::End)
+				{
+					std::cout << "Flythrough: the end, after " << demo.time << " s" << std::endl;
+					glfwSetWindowShouldClose(window, GL_TRUE);
+				}
+			}
+			const glm::vec3 eye = level + flythrough.eye(demo.time), toLook = level + flythrough.look(demo.time) - eye;
+			if (glm::length(toLook) > 1e-3f)
+			{
+				camera.yaw = std::atan2(toLook.x, -toLook.z);
+				camera.pitch = std::asin(glm::clamp(toLook.y / glm::length(toLook), -0.99f, 0.99f));
+			}
+			camera.position = eye;
+			player.position = eye;
+			player.velocity = (level + flythrough.eye(demo.time + 0.1f) - eye) / 0.1f;
+		}
+		else if (onPath)
 		{
 			// On the camera path, the camera glides along the spline and looks 2.5 m ahead along it, as smooth as the
 			// curve; the player goes with it
@@ -870,7 +967,7 @@ int main(int argc, char **argv)
 		if (monsterLoaded)
 		{
 			const float speed = glm::length(glm::vec2(player.velocity.x, player.velocity.z));
-			const Footsteps footsteps = player.noclip || onPath || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
+			const Footsteps footsteps = player.noclip || onPath || demo.on || speed < 0.3f ? Footsteps::Silent : speed > 2.5f ? Footsteps::Running : Footsteps::Walking;
 			const glm::vec2 standing(player.position.x, player.position.z);
 			if (callHollowPressed)
 			{
@@ -879,8 +976,24 @@ int main(int argc, char **argv)
 				director.callNow();
 				Caption(coming ? "The Hollow is coming: first an omen, the lights failing where it will be" : "The Hollow is on its way or here already");
 			}
-			monster.update(maze, standing, footsteps, lifeTime);
-			director.update(maze, monster, standing, glm::vec2(camera.forward().x, camera.forward().z), lifeTime);
+			// In the flythrough, the Hollow and the director live in steps of exactly 1/60 s, whatever the frame rate, so the
+			// Hollow does the same in every run as in the hidden run (--demo-shots) the script was timed by: its thoughts
+			// come every 0.5 s of its steps, and frames of other lengths would move them. The director waits for the
+			// script to send the Hollow.
+			int steps = 1;
+			float step = lifeTime;
+			if (demo.on)
+			{
+				step = 1.0f / 60.0f;
+				demo.lifeLeft += lifeTime;
+				steps = (int)std::floor(demo.lifeLeft / step + 1e-3f);
+				demo.lifeLeft = std::max(demo.lifeLeft - steps * step, 0.0f);
+			}
+			for (int i = 0; i < steps; ++i)
+			{
+				monster.update(maze, standing, footsteps, step);
+				if (!demo.on || demo.hollowSent) director.update(maze, monster, standing, glm::vec2(camera.forward().x, camera.forward().z), step);
+			}
 			if (director.phase() != lastPhase)
 			{
 				const char *phases[] = { "quiet", "an omen: the lights fail somewhere near", "the Hollow is here", "caught" };
@@ -914,6 +1027,12 @@ int main(int argc, char **argv)
 				glfwSetWindowShouldClose(window, GL_TRUE);
 			}
 			onPath = false;
+			// The flythrough ends here too, in the black
+			if (demo.on)
+			{
+				std::cout << "Flythrough: the Hollow caught the camera after " << demo.time << " s, so the flight ends here" << std::endl;
+				glfwSetWindowShouldClose(window, GL_TRUE);
+			}
 		}
 
 		// Draw the maze and what lives in it, into the window (or the hidden window's FBO)
@@ -953,7 +1072,7 @@ int main(int argc, char **argv)
 			sound.eye = camera.position;
 			sound.forward = camera.forward();
 			sound.stepPhase = player.bobPhase;
-			sound.onFoot = !player.noclip && !onPath;
+			sound.onFoot = !player.noclip && !onPath && !demo.on;
 			sound.running = glm::length(glm::vec2(player.velocity.x, player.velocity.z)) > 2.5f;
 			const LightGrid &grid = renderer->lightGrid();
 			sound.panels = grid.texels();
@@ -985,9 +1104,15 @@ int main(int argc, char **argv)
 		}
 
 		// The text over the picture: a caption for 2 s after a key changes something, fading out over its last half
-		// second; the stats (0) and the help (F1)
+		// second, or in the flythrough its script's caption, larger, in its place; the stats (0) and the help (F1)
 		const double captionAge = glfwGetTime() - captionAt;
-		if (captionAge < 2.0) overlay->add(caption, Overlay::Place::BottomMiddle, glm::vec4(1.0f, 0.95f, 0.75f, (float)glm::min(1.0, 2.0 * (2.0 - captionAge))));
+		if (demo.on)
+		{
+			float opacity;
+			const std::string text = flythrough.caption(demo.time, opacity);
+			overlay->add(text, Overlay::Place::BottomMiddle, glm::vec4(1.0f, 0.95f, 0.75f, opacity), 1.5f);
+		}
+		else if (captionAge < 2.0) overlay->add(caption, Overlay::Place::BottomMiddle, glm::vec4(1.0f, 0.95f, 0.75f, (float)glm::min(1.0, 2.0 * (2.0 - captionAge))));
 		if (showStats)
 		{
 			std::stringstream stats;
@@ -1027,6 +1152,21 @@ int main(int argc, char **argv)
 			{
 				++resizeTest.errors;
 				std::cerr << "OpenGL error 0x" << std::hex << error << std::dec << " in frame " << frameNumber << ", at " << width << " x " << height << std::endl;
+			}
+		}
+
+		// --demo-shots: a picture of every second of the flight, the text over it too, and where the Hollow is then, in
+		// metres from the level's corner as the script has places
+		if (demo.shotsFolder != NULL && frameNumber % 60 == 0)
+		{
+			std::stringstream name;
+			name << demo.shotsFolder << "/" << std::setw(3) << std::setfill('0') << frameNumber / 60 << ".png";
+			if (!SaveScreenshot(name.str().c_str(), width, height)) exitCode = 1;
+			if (monster.present())
+			{
+				const glm::vec3 level = world->offsetOf(ChunkCoord{ 0, 0 });
+				std::cout << "Flythrough, " << frameNumber / 60 << " s: the Hollow is " << Monster::StateName(monster.state()) << " at ("
+				          << monster.position().x - level.x << ", " << monster.position().y - level.z << ") m" << std::endl;
 			}
 		}
 
@@ -1119,6 +1259,7 @@ int main(int argc, char **argv)
 			}
 		}
 		++frameNumber;
+		if (demo.on) demo.time += deltaTime;
 
 		// Swap buffers
 		glfwSwapBuffers(window);

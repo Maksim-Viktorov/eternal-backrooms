@@ -71,6 +71,8 @@ A caption at the bottom of the window says what a key has just changed, for two 
 | `--stats` | Start with the stats shown |
 | `--mute` | Start with the sound off |
 | `--sound-file file.wav` | With `--screenshot` or `--flight-test`: mix the sound of the frames drawn, in step with them, and save it as a WAV file |
+| `--demo` | Play the flythrough: the camera flies on its own through a showcase level drawn by hand (`assets/demo/showcase.txt`), as `assets/demo/flythrough.txt` says, switching settings and debug views on and off and captioning what is on the screen; after about 3 minutes the Hollow catches it and the program closes (Esc stops it at any time) |
+| `--demo-shots folder` | The flythrough in a hidden window and 1/60 s steps: save a picture of every second in the folder, print where the Hollow is every second, and quit at the end |
 
 The window title shows the frames per second, how long each rendering pass takes on the GPU, and how long the ray tracer took on the CPU, at what resolution, and how many rays a second it traced.
 It also shows how many light probes were updated a second, and how many rays a second they traced.
@@ -83,6 +85,7 @@ They are placed in 3D, so the Hollow is heard from where it is.
 Music is optional and not included: put two tracks named `music_calm` and `music_tense` (`.mp3`, `.flac` or `.wav`) in `assets/audio/`, and the game cross-fades between them as the tension rises.
 
 `tools/record_video.sh` records the game's window and the computer's sound to an mp4 (with no arguments, a 10 s test).
+`tools/record_video.sh 190 flythrough.mp4 --demo` records the flythrough, which closes the program at its end.
 
 ## Credits
 
