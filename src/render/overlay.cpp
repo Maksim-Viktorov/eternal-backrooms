@@ -26,14 +26,13 @@ Overlay::~Overlay() {
 	glDeleteProgram(program_);
 }
 
-void Overlay::add(const std::string &text, Place place, glm::vec4 colour) {
-	if (!text.empty() && colour.a > 0.0f) blocks_.push_back(Block{ text, place, colour });
+void Overlay::add(const std::string &text, Place place, glm::vec4 colour, float size) {
+	if (!text.empty() && colour.a > 0.0f) blocks_.push_back(Block{ text, place, colour, size });
 }
 
 void Overlay::draw(GLuint target, int width, int height) {
 	if (blocks_.empty()) return;
-	const float scale = std::max(1.0f, std::round(height / 360.0f));    // screen pixels to a pixel of the font
-	const float margin = 6.0f * scale, padding = 4.0f * scale;
+	const float margin = 6.0f * std::max(1.0f, std::round(height / 360.0f));    // from the edges, as for the usual size
 
 	glBindFramebuffer(GL_FRAMEBUFFER, target);
 	glViewport(0, 0, width, height);
@@ -54,6 +53,8 @@ void Overlay::draw(GLuint target, int width, int height) {
 	// Blocks in the same corner stack downwards, the first added at the top
 	float nextTopLeft = margin, nextTopRight = margin;
 	for (const Block &block : blocks_) {
+		const float scale = std::max(1.0f, std::round(height / 360.0f * block.size));    // screen pixels to a pixel of the font
+		const float padding = 4.0f * scale;
 		std::vector<char> text(block.text.begin(), block.text.end());    // stb_easy_font takes a char *
 		text.push_back('\0');
 		const glm::vec2 size = scale * glm::vec2((float)stb_easy_font_width(text.data()), (float)stb_easy_font_height(text.data()));

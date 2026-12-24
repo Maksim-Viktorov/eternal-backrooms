@@ -19,11 +19,13 @@ public:
 	Overlay(const Overlay &) = delete;
 	Overlay &operator=(const Overlay &) = delete;
 
-	// Add a block of text for this frame, its lines split at '\n', in `colour` (its alpha fades the block, panel too)
-	void add(const std::string &text, Place place, glm::vec4 colour = glm::vec4(1.0f));
+	// Add a block of text for this frame, its lines split at '\n', in `colour` (its alpha fades the block, panel too), its
+	// letters `size` times the usual size
+	void add(const std::string &text, Place place, glm::vec4 colour = glm::vec4(1.0f), float size = 1.0f);
 
 	// Draw the blocks added since the last draw over the frame buffer `target`, width x height pixels, and forget them.
-	// The letters grow with the window: their pixels are a whole number of screen pixels, 2 at 720 lines.
+	// The letters grow with the window: their pixels are a whole number of screen pixels, 2 at 720 lines at the usual
+	// size, and 3 at 1.5 times it.
 	void draw(GLuint target, int width, int height);
 
 private:
@@ -31,6 +33,7 @@ private:
 		std::string text;
 		Place place;
 		glm::vec4 colour;
+		float size;
 	};
 	std::vector<Block> blocks_;
 	GLuint program_ = 0, vertexArray_ = 0, buffer_ = 0;
