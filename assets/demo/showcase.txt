@@ -1,0 +1,142 @@
+# The showcase level of the flythrough (build/backrooms --demo): chunks (0, 0) to (1, 1) of the maze, 80 x 80 m, drawn
+# by hand so that every feature is in one place. src/world/showcase.h explains each kind of line. Coordinates are
+# counted from the level's north-west corner: x east and z south, in cells of 2.5 m or in metres.
+#
+# The route: the lobby (north-west), the pillar room (north-east, half its panels dead), the pool hall (south-east)
+# with a side room that only its doorway lights, the greenhouse (south-west), and the mirror corridor (north-west).
+
+zones YellowRooms DarkSector Overgrowth FloodedTiles
+
+plan
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++               +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+               +
+|               |o   o   o   o  |o   o   x   x  |               |
++               +               +               +               +
+|               |  o   o   o   o|  o   *   x   x|               |
++               +               +   O   O   O   +               +
+|               |o   o   o   o   o   o   x   x  |               |
++               +               +               +               +
+|               |  o   o   o   o|  o   o   x   x|               |
++               +               +   O   O   O   +               +
+|               |o   o   o   o  |o   o   x   x  |               |
++               +               +               +               +
+|               |  o   o   o   o|  o   *   x   x|               |
++v+v+v+v+v+v+v+v+v+v+v+v+v+v+v+v+   O   O   O   +               +
+|o   o   o   o   o   o   o   o  |o   o   x   x  |               |
++                               +               +               +
+|  o   o   o   o   o   o   o   o|  o   o   x   x|               |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+ +-+-+-+-+-+-+-+ +-+-+-+-+         +
+|               |  o   o   o   o|o   o   o   o   o   o|         |
++               +               +                     +-+-+-+-+ +
+|               |o   o   o   o  |  o   o   o   o   o  |       | |
++               +               +                     +       + +
+|               |  o   *   o   o|o   o   o   o   o   o|       | |
++               +               +                     +       + +
+|               |o   o   o   o  |  o   o   o   o   o          | |
++               +               +                     +       + +
+|               |  o   o   o   o o   o   o   o   o   o|       | |
++               +               +                     +       + +
+|               |o   o   o   o  |  o   o   o   o   o  |       | |
++               +               +                     +-+-+-+-+ +
+|               |  o   o   o   o|o   o   o   o   o   o|         |
++               +               +                     +         +
+|               |o   o   o   *  |  o   o   o   o   o  |         |
++               +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+         +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++                                                               +
+|                                                               |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+
+# The pool hall's pool, with two cells of floor round it
+pool 18 18 25 22
+
+# Wet carpet: two patches in the lobby, three in the mirror corridor
+puddle 33.75 28.75 0.8 0.6 20
+puddle 26.25 26.25 0.7 0.5 70
+puddle 31.25 38.75 0.75 0.5 10
+puddle 18.75 36.25 0.8 0.55 -25
+puddle 8.75 38.75 0.7 0.6 40
+
+# The lobby: office furniture along its walls, the middle left clear
+prop Desk 24.0 20.37 0
+prop OfficeChair 24.1 21.45 170
+prop FilingCabinet 26.0 20.37 0
+prop FilingCabinet 26.6 20.37 0
+prop Desk 30.5 20.37 0
+prop OfficeChair 30.3 21.5 200
+prop CrtTelevision 33.6 20.6 15
+prop VendingMachine 36.6 20.37 0
+prop WaterCooler 38.5 20.23 0
+prop WaterCooler 20.23 31.5 90
+prop Desk 25.0 34.63 180
+prop OfficeChair 25.2 33.5 10
+prop CardboardBoxes 21.0 34.3 20
+prop CardboardBoxes 21.8 33.8 65
+prop FilingCabinet 29.0 34.63 180
+prop VendingMachine 32.5 34.63 180
+prop TrafficCone 37.6 33.4 0
+prop WetFloorSign 35.0 30.3 200
+
+# The pillar room: a vending machine still lit in the dark half, a television, boxes
+prop VendingMachine 59.63 31.25 270
+prop CrtTelevision 57.8 22.3 220
+prop CardboardBoxes 41.0 38.8 30
+prop CardboardBoxes 42.0 21.0 10
+prop OfficeChair 47.8 38.3 140
+
+# The pool hall's ring of floor
+prop WetFloorSign 43.0 42.2 30
+prop WetFloorSign 64.5 57.5 200
+prop MopBucket 41.3 57.8 60
+prop MopBucket 66.2 42.0 110
+prop TrafficCone 60.8 42.6 0
+
+# The side room, lit only through its doorway
+prop CardboardBoxes 76.2 53.6 15
+prop OfficeChair 75.5 44.5 230
+
+# The greenhouse: tendrils over the camera's way, watcher blooms, glass lilies and glowcaps
+prop Tendril 34.0 49.5 0
+prop Tendril 29.5 53.0 0
+prop Tendril 24.5 47.5 0
+prop Tendril 31.0 42.5 0
+prop WatcherBloom 22.5 57.0 0
+prop WatcherBloom 27.5 57.5 30
+prop WatcherBloom 37.5 57.0 -20
+prop WatcherBloom 22.0 42.5 120
+prop GlassLily 35.5 53.2 0
+prop GlassLily 32.0 48.8 0
+prop GlassLily 23.0 50.5 0
+prop GlassLily 38.0 46.0 0
+prop Glowcaps 20.6 59.3 0
+prop Glowcaps 39.3 59.3 40
+prop Glowcaps 20.7 40.7 80
+prop Glowcaps 33.5 58.8 120
+prop Glowcaps 26.0 41.0 160

@@ -65,6 +65,7 @@ add_executable(backrooms
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
 	src/world/props.cpp
+	src/world/showcase.cpp
 	src/world/world.cpp
 )
 target_include_directories(backrooms PRIVATE src/)
@@ -118,6 +119,7 @@ add_executable(world_test
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
 	src/world/props.cpp
+	src/world/showcase.cpp
 )
 target_include_directories(world_test PRIVATE src/)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -136,6 +138,7 @@ add_executable(rt_test
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
 	src/world/props.cpp
+	src/world/showcase.cpp
 )
 target_include_directories(rt_test PRIVATE src/)
 target_link_libraries(rt_test Threads::Threads)
@@ -157,6 +160,7 @@ add_executable(probe_test
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
 	src/world/props.cpp
+	src/world/showcase.cpp
 )
 target_include_directories(probe_test PRIVATE src/)
 target_link_libraries(probe_test glad Threads::Threads)
@@ -192,6 +196,7 @@ add_executable(creature_test
 	src/world/chunk_mesh.cpp
 	src/world/collision.cpp
 	src/world/props.cpp
+	src/world/showcase.cpp
 )
 target_include_directories(creature_test PRIVATE src/)
 target_include_directories(creature_test SYSTEM PRIVATE external/tinygltf-2.9.3/)
@@ -215,3 +220,19 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(audio_test PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME audio COMMAND audio_test)
+
+# Tests for the flythrough (--demo): the showcase level, and the camera's way through it
+add_executable(demo_test
+	tests/demo_test.cpp
+	src/world/chunk.cpp
+	src/world/chunk_mesh.cpp
+	src/world/collision.cpp
+	src/world/props.cpp
+	src/world/showcase.cpp
+)
+target_include_directories(demo_test PRIVATE src/)
+target_compile_definitions(demo_test PRIVATE PROJECT_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(demo_test PRIVATE -Wall -Wextra)
+endif()
+add_test(NAME demo COMMAND demo_test)

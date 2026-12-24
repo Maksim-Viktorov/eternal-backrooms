@@ -1,6 +1,7 @@
 #include <world/chunk.h>
 #include <world/hash.h>
 #include <world/props.h>
+#include <world/showcase.h>
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,10 @@ const char *ZoneName(Zone zone) {
 }
 
 Zone ZoneAt(uint64_t seed, ChunkCoord c) {
+	// The showcase level, while the flythrough plays, has the zones it was drawn with
+	const Showcase *showcase = ShowcaseInUse();
+	if (showcase != NULL && Showcase::contains(c)) return showcase->layout(c).zone;
+
 	// The spawn chunk is always in the Yellow Rooms, around the showcase room
 	if (c.x == 0 && c.z == 0) return Zone::YellowRooms;
 
@@ -54,13 +59,18 @@ static void Doorways(uint64_t seed, ChunkCoord low, ChunkCoord high, Purpose pur
 }
 
 // The border at x = x * 40 m, between chunks (x - 1, z) and (x, z). Its cells run along z.
+// A border of the showcase level's chunks, while the flythrough plays, is as the level has it, on both sides.
 static void BorderX(uint64_t seed, int64_t x, int64_t z, bool open[chunkCells]) {
-	Doorways(seed, ChunkCoord{ x - 1, z }, ChunkCoord{ x, z }, Purpose::BorderX, open);
+	const Showcase *showcase = ShowcaseInUse();
+	if (showcase != NULL && (Showcase::contains(ChunkCoord{ x - 1, z }) || Showcase::contains(ChunkCoord{ x, z }))) showcase->borderX(x, z, open);
+	else Doorways(seed, ChunkCoord{ x - 1, z }, ChunkCoord{ x, z }, Purpose::BorderX, open);
 }
 
 // The border at z = z * 40 m, between chunks (x, z - 1) and (x, z). Its cells run along x.
 static void BorderZ(uint64_t seed, int64_t x, int64_t z, bool open[chunkCells]) {
-	Doorways(seed, ChunkCoord{ x, z - 1 }, ChunkCoord{ x, z }, Purpose::BorderZ, open);
+	const Showcase *showcase = ShowcaseInUse();
+	if (showcase != NULL && (Showcase::contains(ChunkCoord{ x, z - 1 }) || Showcase::contains(ChunkCoord{ x, z }))) showcase->borderZ(x, z, open);
+	else Doorways(seed, ChunkCoord{ x, z - 1 }, ChunkCoord{ x, z }, Purpose::BorderZ, open);
 }
 
 // How rooms are cut in each zone, counted in cells
@@ -133,7 +143,36 @@ static Light PanelState(Rng &rng, Zone zone) {
 	return r < 0.86f ? Light::On : (r < 0.93f ? Light::Flickering : Light::Off);
 }
 
+// The posts at a chunk's corners: a post stands where any of the four edges meeting there has a wall.
+// Two of those edges belong to the borders of neighbouring chunks, so their borders are worked out too.
+static void CornerPosts(uint64_t seed, ChunkLayout &layout) {
+	const int n = chunkCells;
+	const ChunkCoord coord = layout.coord;
+	bool a[chunkCells], b[chunkCells];
+	BorderX(seed, coord.x, coord.z - 1, a);        // low x, low z
+	BorderZ(seed, coord.x - 1, coord.z, b);
+	layout.cornerPost[0][0] = layout.wallX[0][0] || layout.wallZ[0][0] || !a[n - 1] || !b[n - 1];
+	BorderX(seed, coord.x + 1, coord.z - 1, a);    // high x, low z
+	BorderZ(seed, coord.x + 1, coord.z, b);
+	layout.cornerPost[0][1] = layout.wallX[0][n] || layout.wallZ[0][n - 1] || !a[n - 1] || !b[0];
+	BorderX(seed, coord.x, coord.z + 1, a);        // low x, high z
+	BorderZ(seed, coord.x - 1, coord.z + 1, b);
+	layout.cornerPost[1][0] = layout.wallX[n - 1][0] || layout.wallZ[n][0] || !a[0] || !b[n - 1];
+	BorderX(seed, coord.x + 1, coord.z + 1, a);    // high x, high z
+	BorderZ(seed, coord.x + 1, coord.z + 1, b);
+	layout.cornerPost[1][1] = layout.wallX[n - 1][n] || layout.wallZ[n][n - 1] || !a[0] || !b[0];
+}
+
 ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
+	// The showcase level's chunks, while the flythrough plays, are drawn, not generated: only their corner posts are
+	// worked out, as for any chunk, since they depend on the borders of the chunks round them
+	const Showcase *showcase = ShowcaseInUse();
+	if (showcase != NULL && Showcase::contains(coord)) {
+		ChunkLayout layout = showcase->layout(coord);
+		CornerPosts(seed, layout);
+		return layout;
+	}
+
 	ChunkLayout layout;
 	layout.coord = coord;
 	layout.zone = ZoneAt(seed, coord);
@@ -397,22 +436,8 @@ ChunkLayout GenerateChunk(uint64_t seed, ChunkCoord coord) {
 		}
 	}
 
-	// 5. The posts at the chunk's corners: a post stands where any of the four edges meeting there has a wall.
-	// Two of those edges belong to the borders of neighbouring chunks, so their borders are worked out too.
-	bool a[chunkCells], b[chunkCells];
-	BorderX(seed, coord.x, coord.z - 1, a);        // low x, low z
-	BorderZ(seed, coord.x - 1, coord.z, b);
-	layout.cornerPost[0][0] = layout.wallX[0][0] || layout.wallZ[0][0] || !a[n - 1] || !b[n - 1];
-	BorderX(seed, coord.x + 1, coord.z - 1, a);    // high x, low z
-	BorderZ(seed, coord.x + 1, coord.z, b);
-	layout.cornerPost[0][1] = layout.wallX[0][n] || layout.wallZ[0][n - 1] || !a[n - 1] || !b[0];
-	BorderX(seed, coord.x, coord.z + 1, a);        // low x, high z
-	BorderZ(seed, coord.x - 1, coord.z + 1, b);
-	layout.cornerPost[1][0] = layout.wallX[n - 1][0] || layout.wallZ[n][0] || !a[0] || !b[n - 1];
-	BorderX(seed, coord.x + 1, coord.z + 1, a);    // high x, high z
-	BorderZ(seed, coord.x + 1, coord.z + 1, b);
-	layout.cornerPost[1][1] = layout.wallX[n - 1][n] || layout.wallZ[n][n - 1] || !a[0] || !b[0];
-
+	// 5. The posts at the chunk's corners
+	CornerPosts(seed, layout);
 	return layout;
 }
 
