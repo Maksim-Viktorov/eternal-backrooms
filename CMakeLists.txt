@@ -35,6 +35,7 @@ add_executable(backrooms
 	src/anim/pose.cpp
 	src/app/camera.cpp
 	src/app/camera_path.cpp
+	src/app/flythrough.cpp
 	src/app/player.cpp
 	src/audio/audio.cpp
 	src/audio/soundscape.cpp
