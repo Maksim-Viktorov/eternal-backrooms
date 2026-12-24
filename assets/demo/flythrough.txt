@@ -13,9 +13,9 @@
 5     caption Deferred shading: every ceiling panel is a light
 6     camera 22 1.6 27.5 look 40 1.4 26.5
 9     view albedo
-9     caption G-buffer: albedo, from photos of real materials (CC0)
+9     caption G-buffer: albedo, CC0 photos and images made in code
 11.5  view normals
-11.5  caption G-buffer: normals, from the meshes and normal maps
+11.5  caption G-buffer: normals, from the meshes, octahedral-packed
 14    view roughness
 14    caption G-buffer: roughness, for the highlights
 16.5  view emission
@@ -112,7 +112,7 @@
 109.5 view final
 
 # Back over the pool to the greenhouse
-109.5 caption Every sound is made in code, and placed in 3D
+109.5 caption Every sound is made in code, even the panels' hum
 110.5 camera 66 1.6 50 look 68 1.2 58
 112.5 camera 63 1.6 51 look 55 1.0 58
 115.5 camera 55.5 1.6 51.3 look 44 1.2 51.5
@@ -134,7 +134,7 @@
 137.5 caption Watcher blooms follow you: a two-bone look-at
 140   camera 31 1.5 55 look 27.5 0.9 57.5
 141.5 key 9
-141.5 caption Every plant is a skinned mesh: its bones
+141.5 caption Tendrils and blooms are skinned meshes: their bones
 143.5 key P
 143.5 caption Time paused: the camera still moves
 144   camera 25 1.5 55.2 look 27.5 0.9 57.5
